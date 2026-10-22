@@ -1,0 +1,26 @@
+graph LR
+subgraph "propose"
+expert_1(["expert_1<br/>openrouter/z-ai/glm-5.3-flash · medium · 210000<br/>tools: Glob, Grep, Read"])
+expert_2(["expert_2<br/>openrouter/openai/gpt-6-luna · medium · 210000<br/>tools: Glob, Grep, Read"])
+expert_3(["expert_3<br/>openrouter/anthropic/claude-sonnet-5.5 · medium · 210000<br/>tools: Glob, Grep, Read"])
+end
+subgraph "rebut"
+rebut_1(["rebut_1<br/>openrouter/z-ai/glm-5.3-flash · medium · 150000<br/>tools: Glob, Grep, Read"])
+rebut_2(["rebut_2<br/>openrouter/openai/gpt-6-luna · medium · 150000<br/>tools: Glob, Grep, Read"])
+rebut_3(["rebut_3<br/>openrouter/anthropic/claude-sonnet-5.5 · medium · 150000<br/>tools: Glob, Grep, Read"])
+end
+subgraph "moderate"
+moderator(["moderator<br/>openrouter/z-ai/glm-5.3-flash · low · 90000<br/>tools: none"])
+end
+expert_1-->rebut_1
+expert_1-->rebut_2
+expert_1-->rebut_3
+expert_2-->rebut_1
+expert_2-->rebut_2
+expert_2-->rebut_3
+expert_3-->rebut_1
+expert_3-->rebut_2
+expert_3-->rebut_3
+rebut_1-->moderator
+rebut_2-->moderator
+rebut_3-->moderator
