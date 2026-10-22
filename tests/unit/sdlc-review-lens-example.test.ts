@@ -12,10 +12,11 @@ const DIR = resolve(__dirname, '../../examples');
 const script = readFileSync(join(DIR, 'sdlc-review-lens.workflow.js'), 'utf8');
 const mermaid = readFileSync(join(DIR, 'sdlc-review-lens.mermaid'), 'utf8');
 
+// v2: three vendors x two slices (a timeout loses one slice, not the vendor's whole review)
 const MODELS = [
-  'openrouter/google/gemini-3.8-flash',
-  'openrouter/z-ai/glm-5.3-flash',
-  'openrouter/xiaomi/mimo-v2.6-pro',
+  'openrouter/z-ai/glm-5.3-flash', 'openrouter/z-ai/glm-5.3-flash',
+  'openrouter/openai/gpt-6-luna', 'openrouter/openai/gpt-6-luna',
+  'openrouter/deepseek/deepseek-v4.1-flash', 'openrouter/deepseek/deepseek-v4.1-flash',
 ];
 
 describe('examples/sdlc-review-lens', () => {
@@ -26,10 +27,10 @@ describe('examples/sdlc-review-lens', () => {
 
   it('passes real registration validation (params, phases, scan, swimlane diagram)', async () => {
     const v = await catalog.validateRegistration({ name: 'sdlc-review-lens', script, mermaid });
-    expect(v.labels).toHaveLength(3);
+    expect(v.labels).toHaveLength(6);
   });
 
-  it('declares exactly the three reviewer models as agent defaults', async () => {
+  it('declares the three vendors x two slices as agent defaults', async () => {
     const v = await catalog.validateRegistration({ name: 'sdlc-review-lens', script, mermaid });
     const models = v.labels.map((l) => v.agents[l].model.default);
     expect(models).toEqual(MODELS);
@@ -38,7 +39,7 @@ describe('examples/sdlc-review-lens', () => {
   it('every reviewer is read-only: allowedTools is exactly Read/Grep/Glob, no bash', () => {
     const scan = scanAgentCalls(script);
     expect(scan.violations).toEqual([]);
-    expect(scan.calls).toHaveLength(3);
+    expect(scan.calls).toHaveLength(6);
     for (const c of scan.calls) {
       expect([...(c.allowedTools as string[])].sort()).toEqual(['Glob', 'Grep', 'Read']);
       expect(c.bash).toBeUndefined();
@@ -46,8 +47,8 @@ describe('examples/sdlc-review-lens', () => {
     }
   });
 
-  it('has no consolidator: no fourth agent, no REJECTED/verdict authority, returns each raw finding set', () => {
-    expect(scanAgentCalls(script).labels).toHaveLength(3);
+  it('has no consolidator: no seventh agent, no REJECTED/verdict authority, returns each raw finding set', () => {
+    expect(scanAgentCalls(script).labels).toHaveLength(6);
     expect(script).not.toMatch(/REJECTED|consolidat|dedup/i);
     expect(script).toMatch(/return\s*\{[^}]*reviewers/s);
   });
