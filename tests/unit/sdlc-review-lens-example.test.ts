@@ -16,7 +16,7 @@ const mermaid = readFileSync(join(DIR, 'sdlc-review-lens.mermaid'), 'utf8');
 const MODELS = [
   'openrouter/z-ai/glm-5.3-flash', 'openrouter/z-ai/glm-5.3-flash',
   'openrouter/openai/gpt-6-luna', 'openrouter/openai/gpt-6-luna',
-  'openrouter/deepseek/deepseek-v4.1-flash', 'openrouter/deepseek/deepseek-v4.1-flash',
+  'openrouter/anthropic/claude-haiku-5.5', 'openrouter/anthropic/claude-haiku-5.5',
 ];
 
 describe('examples/sdlc-review-lens', () => {
@@ -34,6 +34,12 @@ describe('examples/sdlc-review-lens', () => {
     const v = await catalog.validateRegistration({ name: 'sdlc-review-lens', script, mermaid });
     const models = v.labels.map((l) => v.agents[l].model.default);
     expect(models).toEqual(MODELS);
+  });
+
+  it('uses haiku_a/haiku_b labels and no deepseek anywhere (deepseek returned empty text 6/6)', async () => {
+    const v = await catalog.validateRegistration({ name: 'sdlc-review-lens', script, mermaid });
+    expect(v.labels).toEqual(['glm_a', 'glm_b', 'luna_a', 'luna_b', 'haiku_a', 'haiku_b']);
+    expect(script + mermaid).not.toMatch(/deepseek/i);
   });
 
   it('every reviewer is read-only: allowedTools is exactly Read/Grep/Glob, no bash', () => {
