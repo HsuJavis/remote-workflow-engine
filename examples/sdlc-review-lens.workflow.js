@@ -7,8 +7,8 @@ export const meta = {
       glm_b: { model: { type: 'string', default: 'openrouter/z-ai/glm-5.3-flash' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 420000 } },
       luna_a: { model: { type: 'string', default: 'openrouter/openai/gpt-6-luna' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 420000 } },
       luna_b: { model: { type: 'string', default: 'openrouter/openai/gpt-6-luna' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 420000 } },
-      deepseek_a: { model: { type: 'string', default: 'openrouter/deepseek/deepseek-v4.1-flash' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 420000 } },
-      deepseek_b: { model: { type: 'string', default: 'openrouter/deepseek/deepseek-v4.1-flash' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 420000 } },
+      haiku_a: { model: { type: 'string', default: 'openrouter/anthropic/claude-haiku-5.5' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 420000 } },
+      haiku_b: { model: { type: 'string', default: 'openrouter/anthropic/claude-haiku-5.5' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 420000 } },
     },
   },
 };
@@ -35,11 +35,11 @@ const out = await parallel([
   () => agent('glm_b', { prompt: P('b'), allowedTools: ['Read', 'Grep', 'Glob'] }),
   () => agent('luna_a', { prompt: P('a'), allowedTools: ['Read', 'Grep', 'Glob'] }),
   () => agent('luna_b', { prompt: P('b'), allowedTools: ['Read', 'Grep', 'Glob'] }),
-  () => agent('deepseek_a', { prompt: P('a'), allowedTools: ['Read', 'Grep', 'Glob'] }),
-  () => agent('deepseek_b', { prompt: P('b'), allowedTools: ['Read', 'Grep', 'Glob'] }),
+  () => agent('haiku_a', { prompt: P('a'), allowedTools: ['Read', 'Grep', 'Glob'] }),
+  () => agent('haiku_b', { prompt: P('b'), allowedTools: ['Read', 'Grep', 'Glob'] }),
 ]);
 
-const labels = ['glm_a', 'glm_b', 'luna_a', 'luna_b', 'deepseek_a', 'deepseek_b'];
+const labels = ['glm_a', 'glm_b', 'luna_a', 'luna_b', 'haiku_a', 'haiku_b'];
 return {
   target,
   reviewers: labels.map((label, i) => ({ label, ok: out[i] != null && String(out[i]).trim() !== '', findings: out[i] ?? null })),
