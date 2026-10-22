@@ -93,6 +93,9 @@ describe('examples/sdlc-tdd', () => {
     expect(script).toMatch(/HARD LIMIT: at most ' \+ maxCalls \+ ' tool calls/);
     expect(script).toMatch(/args\.files/);
     expect(script).toMatch(/args\.maxCalls/);
+    for (const l of ['implementer', 'fixer']) expect(script).toMatch(new RegExp("agent\\('" + l + "', \\{ prompt: READ_RULES\\("));
+    expect(script).toMatch(/agent\('test_writer', \{\s*prompt: READ_RULES\(/);
+    expect(script).toMatch(/agent\('verifier', \{\s*prompt: [^}]*Read ONLY these workspace files[^}]*files[^}]*HARD LIMIT: at most 6 tool calls/);
   });
 
   it('the fixer runs only in green after the verifier reported a failure, and there is exactly one fix round', () => {

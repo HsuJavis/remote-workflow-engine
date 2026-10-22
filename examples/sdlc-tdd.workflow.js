@@ -102,9 +102,10 @@ const written = await (mode === 'red'
 phase('verify');
 const verify = await agent('verifier', {
   prompt: 'You are a read-only test runner. Your shell cannot write anything, and you must not try to change any file.\n' +
+    'Read ONLY these workspace files, and only to name the failing tests:\n"""' + files + '\n' + testFiles.join('\n') + '"""\n' +
     'Run exactly this command once, from the workspace root:\n"""' + testCmd + '"""\n' +
     'If it fails only because a cache/temp directory is read-only, you may run it ONE more time with that cache disabled ' +
-    'or pointed at $TMPDIR. Run nothing else except reading files to name the failing tests.\n' +
+    'or pointed at $TMPDIR. Run nothing else.\n' +
     '\nHARD LIMIT: at most 6 tool calls.\n' +
     (mode === 'red'
       ? 'This is the red step: failing tests are expected. In reason, say whether they fail on behaviour (expected) or on a syntax/import/collection error.\n'
