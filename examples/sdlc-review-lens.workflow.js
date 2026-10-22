@@ -1,37 +1,46 @@
 export const meta = {
-  description: 'Three OSS models review the same target independently and read-only; returns each reviewer\'s RAW findings, unmerged and unjudged, for a local gate to evaluate.',
+  description: 'Three vendors x two slices review a target read-only; each agent has an explicit file list and a tool-call cap, so one timeout loses only that slice. Returns every agent\'s RAW findings, unmerged and unjudged, for a local gate to evaluate.',
   phases: [{ title: 'review' }],
   params: {
     agents: {
-      reviewer_gemini: { model: { type: 'string', default: 'openrouter/google/gemini-3.8-flash' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 300000 } },
-      reviewer_glm: { model: { type: 'string', default: 'openrouter/z-ai/glm-5.3-flash' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 300000 } },
-      reviewer_mimo: { model: { type: 'string', default: 'openrouter/xiaomi/mimo-v2.6-pro' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 300000 } },
+      glm_a: { model: { type: 'string', default: 'openrouter/z-ai/glm-5.3-flash' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 420000 } },
+      glm_b: { model: { type: 'string', default: 'openrouter/z-ai/glm-5.3-flash' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 420000 } },
+      luna_a: { model: { type: 'string', default: 'openrouter/openai/gpt-6-luna' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 420000 } },
+      luna_b: { model: { type: 'string', default: 'openrouter/openai/gpt-6-luna' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 420000 } },
+      deepseek_a: { model: { type: 'string', default: 'openrouter/deepseek/deepseek-v4.1-flash' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 420000 } },
+      deepseek_b: { model: { type: 'string', default: 'openrouter/deepseek/deepseek-v4.1-flash' }, effort: { type: 'enum', enum: ['low', 'medium', 'high'], default: 'medium' }, timeoutMs: { type: 'number', default: 420000 } },
     },
   },
 };
 
-// args: { target: string (required; what to review: paths/diff text/description), focus?: string }
+// args: { target: string (what is reviewed, context), sliceA: string (file list), sliceB: string (file list), focus?: string, maxCalls?: number }
 const target = String(args.target ?? '').trim();
-if (!target) return { error: 'ISSUE: args.target is required (what to review)' };
+const slice = { a: String(args.sliceA ?? '').trim(), b: String(args.sliceB ?? '').trim() };
+if (!target || !slice.a || !slice.b) return { error: 'ISSUE: args.target, args.sliceA and args.sliceB are required' };
 const focus = String(args.focus ?? '').trim();
+const maxCalls = Number.isInteger(args.maxCalls) && args.maxCalls > 0 && args.maxCalls <= 60 ? args.maxCalls : 20;
 
-const prompt =
-  'You are an independent code/design reviewer. You may only read: use Read, Grep and Glob; you cannot modify anything.\n' +
-  'Review target:\n"""' + target + '"""\n' +
+const P = (s) =>
+  'You are an independent code/design reviewer. You may only read (Read, Grep, Glob); you cannot modify anything.\n' +
+  'Context:\n"""' + target + '"""\n' +
+  'Your slice — read ONLY these files:\n"""' + slice[s] + '"""\n' +
   (focus ? 'Focus:\n"""' + focus + '"""\n' : '') +
-  '\nList every concrete finding you have, one per item: severity (high/medium/low), location (file:line when known), ' +
-  'the problem, and the evidence you actually read. Report only what you verified in the files; do not pad, ' +
-  'do not soften, and do not rank other reviewers (you cannot see them). If you find nothing, say "no findings".';
+  '\nHARD LIMIT: at most ' + maxCalls + ' tool calls. Then stop reading and answer. A short answer is far better than none.\n' +
+  'List each concrete finding: severity (high/medium/low), file:line, the problem, and the evidence you read. ' +
+  'Report only what you verified; do not pad. If you find nothing, say "no findings".';
 
 phase('review');
 const out = await parallel([
-  () => agent('reviewer_gemini', { prompt: prompt, allowedTools: ['Read', 'Grep', 'Glob'] }),
-  () => agent('reviewer_glm', { prompt: prompt, allowedTools: ['Read', 'Grep', 'Glob'] }),
-  () => agent('reviewer_mimo', { prompt: prompt, allowedTools: ['Read', 'Grep', 'Glob'] }),
+  () => agent('glm_a', { prompt: P('a'), allowedTools: ['Read', 'Grep', 'Glob'] }),
+  () => agent('glm_b', { prompt: P('b'), allowedTools: ['Read', 'Grep', 'Glob'] }),
+  () => agent('luna_a', { prompt: P('a'), allowedTools: ['Read', 'Grep', 'Glob'] }),
+  () => agent('luna_b', { prompt: P('b'), allowedTools: ['Read', 'Grep', 'Glob'] }),
+  () => agent('deepseek_a', { prompt: P('a'), allowedTools: ['Read', 'Grep', 'Glob'] }),
+  () => agent('deepseek_b', { prompt: P('b'), allowedTools: ['Read', 'Grep', 'Glob'] }),
 ]);
 
-const labels = ['reviewer_gemini', 'reviewer_glm', 'reviewer_mimo'];
+const labels = ['glm_a', 'glm_b', 'luna_a', 'luna_b', 'deepseek_a', 'deepseek_b'];
 return {
   target,
-  reviewers: labels.map((label, i) => ({ label, ok: out[i] != null, findings: out[i] ?? null })),
+  reviewers: labels.map((label, i) => ({ label, ok: out[i] != null && String(out[i]).trim() !== '', findings: out[i] ?? null })),
 };
