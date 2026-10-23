@@ -1,19 +1,5 @@
 graph LR
 subgraph "write"
-modeChoice{"args.mode: red or green?"}
-test_writer(["test_writer<br/>openrouter/z-ai/glm-5.3-flash · medium · 300000<br/>tools: Edit, Glob, Grep, Read, Write"])
-implementer(["implementer<br/>openrouter/z-ai/glm-5.3-flash · medium · 210000<br/>tools: Edit, Glob, Grep, Read, Write"])
+test_writer(["test_writer<br/>openrouter/openai/gpt-6-luna · high · 400000<br/>tools: Edit, Glob, Grep, Read, Write"])
+implementer(["implementer<br/>openrouter/openai/gpt-6-luna · high · 400000<br/>tools: Edit, Glob, Grep, Read, Write"])
 end
-subgraph "verify"
-verifier(["verifier<br/>openrouter/anthropic/claude-haiku-5.5 · low · 90000<br/>tools: Bash, Glob, Grep, Read"])
-end
-subgraph "fix"
-fixChoice{"green and the run reported a failure?"}
-fixer(["fixer<br/>openrouter/anthropic/claude-sonnet-5.5 · medium · 180000<br/>tools: Edit, Glob, Grep, Read, Write"])
-end
-modeChoice-->|red|test_writer
-modeChoice-->|green|implementer
-test_writer-->verifier
-implementer-->verifier
-verifier-->fixChoice
-fixChoice-->|yes|fixer
