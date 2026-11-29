@@ -1051,8 +1051,10 @@ export function buildAuthoringGuide(ceilings: GuideCeilings): string {
         'pass `agentId` to reach one specific call when several genuinely share the SAME value ' +
         'within the SAME field (agentKey, or failing that, label) — array order then decides. ' +
         '`options.prompt` is the user prompt, dispatched exactly as written. `options.systemPrompt`, ' +
-        "if set, is this agent's whole system prompt (it replaces the harness default; a caller can " +
-        'never override it). Without `options.schema` the call resolves to the agent\'s final text ' +
+        "if set, is this agent's system prompt: it replaces the harness default, and a caller can " +
+        'never override it. Each harness keeps its own fixed lines around it — the Claude CLI puts its ' +
+        'one-line agent identity before your text, the pi harness appends the working directory after ' +
+        'it. Without `options.schema` the call resolves to the agent\'s final text ' +
         "(a string). With `options.schema` — an object JSON Schema, `{ type: 'object', properties: " +
         "{...} }` — the agent gets a `StructuredOutput` tool whose input schema is exactly yours and " +
         'must finish by calling it: the call resolves to that validated object, so there is nothing to ' +

@@ -231,11 +231,12 @@ describe('scanAgentCalls — agentType retirement (DES-224, UT-270)', () => {
     expect(violations).toContainEqual(expect.objectContaining({ code: 'PARAM_UNKNOWN', key: 'unrelatedKey' }));
   });
 
-  it('the system/systemPrompt near-miss hints no longer name agentType (re-pointed at the guide\'s prompt-layering section)', () => {
-    for (const key of ['system', 'systemPrompt']) {
+  it('systemPrompt is a real agent() option; the system/system_prompt near-misses point at it, never at agentType', () => {
+    expect(scanAgentCalls('agent("plan", { systemPrompt: "x" });').violations).toEqual([]);
+    for (const key of ['system', 'system_prompt']) {
       const { violations } = scanAgentCalls(`agent("plan", { ${key}: "x" });`);
       const v = violations.find((x) => x.key === key);
-      expect(v?.hint).toBeDefined();
+      expect(v?.hint).toContain("did you mean 'systemPrompt'");
       expect(v!.hint).not.toContain('agentType');
     }
   });
