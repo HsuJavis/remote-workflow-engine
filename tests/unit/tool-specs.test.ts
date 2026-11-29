@@ -207,10 +207,10 @@ describe('tools/list advertises the v34 appendPrompt rules and the two-segment h
     expect(text).toMatch(/PARAM_OUT_OF_RANGE|frame.?close/i);
   });
 
-  it('run_agent_log no longer advertises the retired agentType/systemPrompt harness sentence', () => {
+  it('run_agent_log no longer advertises the retired agentType harness sentence; harness.prompt excludes the systemPrompt', () => {
     const text = projectToolsList().find((t) => t.name === 'run_agent_log')!.description;
     expect(text).not.toContain('agentType');
-    expect(text).not.toContain('systemPrompt');
+    expect(text).toContain('systemPrompt is not part of it');
   });
 });
 

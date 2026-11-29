@@ -284,10 +284,9 @@ describe('run_agent_log harness provenance (IT-066 v21, DES-105)', () => {
     expect(harness?.prompt).toBe(expected);
   }, 10_000);
 
-  // IT-175 companion case: WITH a schema, `descriptor.prompt` STARTS WITH the composed string and
-  // carries the OUTPUT FORMAT suffix — the literal-equality oracle above would be a false red here
-  // (Gate-5 constraint 2 / design rationale item 2), so this is a startsWith assertion, not equals.
-  it('persisted descriptor.prompt WITH a schema starts with the composed prompt and carries the OUTPUT FORMAT suffix', async () => {
+  // IT-175 companion case: WITH a schema, `descriptor.prompt` is STILL exactly the composed string —
+  // the schema travels to the gateway as a StructuredOutput tool, never as prompt text.
+  it('persisted descriptor.prompt WITH a schema is exactly the composed prompt (no schema text appended)', async () => {
     const script =
       `export const meta = { params: { agents: { say: { ` +
       `model: { type: 'string', default: 'ollama/qwen2.5:7b' }, ` +
@@ -304,8 +303,7 @@ describe('run_agent_log harness provenance (IT-066 v21, DES-105)', () => {
       harness = log.harness ?? undefined;
       if (!harness?.prompt) await new Promise((r) => setTimeout(r, 100));
     }
-    expect(harness?.prompt?.startsWith('SCRIPT PROMPT')).toBe(true);
-    expect(harness?.prompt).toContain('OUTPUT FORMAT');
+    expect(harness?.prompt).toBe('SCRIPT PROMPT');
   }, 10_000);
 
   // Issue #156 B2 (2026-10-07 reverify — the exact repro): an agent whose contract declares

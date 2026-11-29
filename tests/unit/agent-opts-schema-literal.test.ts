@@ -49,9 +49,25 @@ describe('scanAgentCalls refuses an obviously non-object/non-boolean literal `sc
     expect(violations.some((v) => v.code === 'AGENT_OPTS_SCHEMA_INVALID')).toBe(false);
   });
 
-  it('a boolean literal schema (true/false — valid per JSON Schema) is NOT flagged', () => {
-    expect(scanAgentCalls(`agent('a', { prompt: 'p', schema: true });`).violations.some((v) => v.code === 'AGENT_OPTS_SCHEMA_INVALID')).toBe(false);
-    expect(scanAgentCalls(`agent('a', { prompt: 'p', schema: false });`).violations.some((v) => v.code === 'AGENT_OPTS_SCHEMA_INVALID')).toBe(false);
+  // The schema is the StructuredOutput tool's input schema, and a tool input is always an object:
+  // a boolean schema (valid JSON Schema on its own) can never be one.
+  it('a boolean literal schema (true/false) is a violation', () => {
+    expect(scanAgentCalls(`agent('a', { prompt: 'p', schema: true });`).violations.some((v) => v.code === 'AGENT_OPTS_SCHEMA_INVALID')).toBe(true);
+    expect(scanAgentCalls(`agent('a', { prompt: 'p', schema: false });`).violations.some((v) => v.code === 'AGENT_OPTS_SCHEMA_INVALID')).toBe(true);
+  });
+
+  it('systemPrompt is an accepted agent() option, literal or not', () => {
+    for (const script of [
+      `agent('a', { prompt: 'p', systemPrompt: 'You are the judge.' });`,
+      `const sp = build(); agent('a', { prompt: 'p', systemPrompt: sp });`,
+    ]) {
+      expect(scanAgentCalls(script).violations).toEqual([]);
+    }
+  });
+
+  it("the near-miss 'system' points at systemPrompt", () => {
+    const { violations } = scanAgentCalls(`agent('a', { prompt: 'p', system: 'x' });`);
+    expect(violations.find((v) => v.key === 'system')?.hint).toContain("did you mean 'systemPrompt'");
   });
 
   it('a non-literal schema (identifier — not statically checkable) is NOT flagged here; left to the runtime ajv guard', () => {

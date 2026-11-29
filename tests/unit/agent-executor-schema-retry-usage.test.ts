@@ -306,9 +306,8 @@ describe('issue #141: schema re-ask attempts SUM onto one AgentRecord, never rep
     expect(d1.prompt).toBe(promptsSeenByGateway[1]);
     expect(d0.reaskCount).toBeUndefined();
     expect(d1.reaskCount).toBe(1);
-    // ADR-061: each descriptor's prompt is the EXACT string THAT dispatch sent — the re-ask nudge
-    // makes attempt 1's prompt a strict extension of attempt 0's, never pinned back to attempt 0's.
-    expect(d1.prompt.startsWith(d0.prompt)).toBe(true);
-    expect(d1.prompt).not.toBe(d0.prompt);
+    // A re-ask dispatches the author's prompt unchanged (the schema is a StructuredOutput tool, not
+    // prompt text, and there is no retry nudge), so both attempts' prompts are the same string.
+    expect(d1.prompt).toBe(d0.prompt);
   });
 });

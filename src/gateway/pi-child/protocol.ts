@@ -43,6 +43,10 @@ export interface PiChildConfig {
   /** Full-control ResourceLoader's system prompt — the engine supplies it; pi's own default/context-
    *  file discovery is never reached. */
   systemPrompt: string;
+  /** `agent()`'s `opts.schema` (an object-root JSON Schema, checked by the executor before
+   *  dispatch). Present -> the child registers a `StructuredOutput` tool with exactly this input
+   *  schema and reports what the model submitted on the `final` event. */
+  schema?: Record<string, unknown>;
   /** spec "Effort": mapped directly onto pi's `thinkingLevel` (the AgentOpts effort union
    *  `'low'|'medium'|'high'|'xhigh'|'max'` is already a subset of pi's own ThinkingLevel values).
    *  Absent -> `'off'`. */
@@ -144,7 +148,10 @@ export interface PiTurnTiming { turnAt: number; openAt?: number; firstAt?: numbe
 export type PiChildEvent =
   | { t: 'ready' }
   | { t: 'message_end'; seq: number; text: string; usage: Tokens; stopReason: string; timing?: PiTurnTiming }
-  | { t: 'final'; seq: number; text: string; usage: Tokens; stopReason: string }
+  | { t: 'final'; seq: number; text: string; usage: Tokens; stopReason: string;
+      /** Present exactly when the config carried a `schema`: the StructuredOutput tool input the
+       *  model submitted in this turn, or why the turn ended without one. */
+      structured?: { value: unknown } | { missing: string } }
   /** residual fix (#127): an assistant message with `stopReason:'error'` carries REAL partial usage
    *  (pi-spike-report.md S4: confirmed on a real abort; the same is true of a mid-stream provider
    *  error) — `usage` is present exactly when the error came from that shape (session-runner.ts's own

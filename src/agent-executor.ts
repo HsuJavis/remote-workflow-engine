@@ -43,8 +43,8 @@ function addTokenVectors(a: Tokens, b: Tokens): Tokens {
 
 /** issue #160 BUG-4 (owner decision, 2026-10-10): a deterministic, provider-independent INPUT-token
  *  floor for an aborted attempt that reported no usage at all — `ceil(chars/4)` over the exact text
- *  THIS attempt dispatched (the composed prompt, including the schema/output-format block
- *  `_runTracked` appends when `schema` is set). Not a tokenizer and not meant to be exact — a crude
+ *  THIS attempt dispatched (the composed user prompt; a schema travels as a tool, not as text).
+ *  Not a tokenizer and not meant to be exact — a crude
  *  byte/4 ratio, documented as such in `workflow_authoring_guide` — only non-zero so that a
  *  `budget:{tokens:N}` limit can still bind on a provider (OpenRouter via the pi harness) that never
  *  streams mid-turn usage at all, closing the gap `applyAbortEstimate` (below) exists to fill. Never
@@ -997,7 +997,7 @@ export class AgentExecutor implements AgentSpawner {
     // client writes one branch for both halves.
     if (Object.hasOwn(req.opts, 'agentType')) {
       const detail = "PARAM_UNKNOWN: 'agentType' is not supported — there is no server-side agent "
-        + "definition; put the system prompt in your script's own prompt. "
+        + "definition; write it in agent()'s own systemPrompt option. "
         + "See workflow_authoring_guide, 'prompt layering'.";
       await this._sink.capture(
         req.runId,
@@ -1043,8 +1043,14 @@ export class AgentExecutor implements AgentSpawner {
     // leaving an orphan transcript record stuck at `running` forever. Same pre-dispatch-guard shape
     // as the `effort`/`agentType` guards immediately above: capture a terminal refusal, then throw.
     let validate: ValidateFunction | undefined;
-    if (req.opts.schema) {
+    if (req.opts.schema !== undefined) {
       try {
+        // The schema becomes a tool's input schema (`StructuredOutput`), and a tool input is always
+        // a JSON object — any other root can never be submitted, so it is refused before dispatch.
+        const root = req.opts.schema as { type?: unknown } | null;
+        if (root === null || typeof root !== 'object' || Array.isArray(root) || root.type !== 'object') {
+          throw new Error("the root must be an object schema ({ type: 'object', properties: {...} })");
+        }
         validate = ajv.compile(req.opts.schema as object);
       } catch (e) {
         const detail = `INVALID_SCHEMA: agent()'s schema option is not a valid JSON Schema: ${e instanceof Error ? e.message : String(e)}`;
@@ -1058,21 +1064,13 @@ export class AgentExecutor implements AgentSpawner {
       }
     }
     const attempts = validate ? SCHEMA_RETRY_ATTEMPTS : 1;
-    // D-V4 hardening: the engine validates the agent's FINAL TEXT as JSON (no injected
-    // StructuredOutput tool), so — especially for OpenAI models, which after a multi-turn tool loop
-    // tend to answer in prose instead of raw JSON — the schema must be stated in the prompt and a
-    // failed attempt must be corrected, not silently re-run identically (which returned null on
-    // every gate of a real sdlc-run). Append the exact schema + an output contract when a schema is
-    // set; nudge harder on retry.
-    const schemaPrompt = validate
-      ? `${effectivePrompt}\n\n=== OUTPUT FORMAT (REQUIRED) ===\nAfter any tool use, your FINAL message MUST be ONLY a single JSON value that validates against this JSON Schema — no prose, no markdown code fences, no explanation before or after:\n${JSON.stringify(req.opts.schema)}`
-      : effectivePrompt;
+    // The schema is enforced by the gateway as a `StructuredOutput` tool the agent must call (its
+    // input schema IS `opts.schema`), never by describing the schema in the prompt: the prompt the
+    // author wrote is dispatched unchanged on every attempt. A re-ask is a fresh session with the
+    // same prompt, bounded by SCHEMA_RETRY_ATTEMPTS.
+    const prompt = effectivePrompt;
 
     for (let attempt = 0; attempt < attempts; attempt++) {
-      const prompt =
-        attempt === 0
-          ? schemaPrompt
-          : `${schemaPrompt}\n\n(Your previous reply did not parse as JSON matching the schema above. Reply with ONLY the JSON value — nothing else.)`;
       const outcome = await this._invokeOnce(req, prompt, effectiveOpts, eff, attempt);
       // issue #160 BUG-4: only the race-lost 'aborted' sentinel carries a dispatched prompt to
       // estimate from — 'aborted-before-dispatch' (the signal was already set when `_invokeOnce`
@@ -1100,7 +1098,11 @@ export class AgentExecutor implements AgentSpawner {
         return { kind: 'text', value: String(result.content) };
       }
 
-      const parsed = parseJsonContent(result.content);
+      // A gateway that enforced the schema through its StructuredOutput tool reports the submitted
+      // value (or why there is none) and that report is authoritative; only a gateway with no such
+      // tool leaves it absent, and then the final text is parsed as JSON.
+      const so = result.structuredOutput;
+      const parsed = so !== undefined ? ('value' in so ? so.value : undefined) : parseJsonContent(result.content);
       const conforms = parsed !== undefined && validate(parsed);
       const isLastAttempt = attempt === attempts - 1;
       // issue #141: `final` is the attempt that ENDS the loop — conforms, or the retry budget is

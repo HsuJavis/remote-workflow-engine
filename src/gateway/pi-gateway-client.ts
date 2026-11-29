@@ -556,7 +556,8 @@ interface PiKeptSession {
   key: string;
   runId: string;
   label: string;
-  /** What a later call must match to continue it (model, effort, tools, bash, assets, workspace). */
+  /** What a later call must match to continue it (model, effort, tools, bash, assets, workspace,
+   *  systemPrompt, schema). */
   fingerprint: string;
   handle: PiChildHandle;
   rl: Interface;
@@ -595,7 +596,24 @@ function keepFingerprint(req: { opts: AgentOpts; assets?: { declared: { skills: 
   return JSON.stringify([
     req.opts.model ?? null, req.opts.effort ?? null, req.opts.allowedTools ?? null, req.opts.bash ?? null,
     req.opts.mcp ?? null, req.assets?.declared ?? null, req.caps?.reasoning ?? null, workspace,
+    // the system prompt and the StructuredOutput tool are fixed when the conversation opens
+    req.opts.systemPrompt ?? null, req.opts.schema ?? null,
   ]);
+}
+
+/** pi's session system prompt when the author wrote none. */
+export const PI_DEFAULT_SYSTEM_PROMPT = 'You are a helpful assistant.';
+
+/** Appended to the system prompt (never to the author's user prompt) when `opts.schema` is set —
+ *  the same placement the Claude CLI uses for its own `outputFormat` instruction. */
+export const PI_STRUCTURED_OUTPUT_INSTRUCTION =
+  'When you have finished the task, you MUST call the StructuredOutput tool exactly once; its input is your final answer and is the only part of your reply that is returned. Do not answer in text instead.';
+
+/** The system prompt a pi dispatch runs under: the author's own `opts.systemPrompt` (or pi's
+ *  default), plus the StructuredOutput instruction when the call carries a schema. */
+export function piSystemPrompt(opts: AgentOpts): string {
+  const base = opts.systemPrompt ?? PI_DEFAULT_SYSTEM_PROMPT;
+  return opts.schema !== undefined ? `${base}\n\n${PI_STRUCTURED_OUTPUT_INSTRUCTION}` : base;
 }
 
 /** `tool_call`/`tool_result` events carry their args/result JSON-stringified by the child (protocol.ts's
@@ -1147,7 +1165,8 @@ export class PiGatewayClient implements GatewayClient {
       cwd: workspace,
       agentDir,
       tmpDir,
-      systemPrompt: 'You are a helpful assistant.',
+      systemPrompt: piSystemPrompt(req.opts),
+      ...(req.opts.schema !== undefined ? { schema: req.opts.schema as Record<string, unknown> } : {}),
       tools: mapped.piNames,
       protectedFiles: [...(this._config.confinement?.protectedFiles ?? [])],
       ...(sandbox !== undefined ? { sandbox } : {}),
@@ -1517,7 +1536,10 @@ export class PiGatewayClient implements GatewayClient {
         void req.onEvent?.({ ts: new Date().toISOString(), kind: 'message', data: { text: event.text, role: 'assistant', ...(timing ? { timing } : {}) } });
         if (timing) this._eventSink({ kind: 'agent.pi_turn', runId: req.runId, agentId: req.agentId, seq: event.seq, kept: seqBase > 0, stopReason: event.stopReason, outputTokens: event.usage.output, ...timing });
       } else if (event.t === 'final') {
-        settled = { ok: true, provider, model: childConfig.model.model, transport: 'pi', tokens: cumulative, content: event.text };
+        settled = {
+          ok: true, provider, model: childConfig.model.model, transport: 'pi', tokens: cumulative, content: event.text,
+          ...(event.structured !== undefined ? { structuredOutput: event.structured } : {}),
+        };
       } else if (event.t === 'error' || event.t === 'fatal') {
         // rest of slice (f) "Error classification": `fatal` is a child-side programming defect
         // (INTERNAL_ERROR: bad config, uncaught throw — session-runner.ts documents every ordinary

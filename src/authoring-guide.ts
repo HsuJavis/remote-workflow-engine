@@ -1050,6 +1050,16 @@ export function buildAuthoringGuide(ceilings: GuideCeilings): string {
         "resolves to THAT call even when it also collides with a different call's cosmetic label; " +
         'pass `agentId` to reach one specific call when several genuinely share the SAME value ' +
         'within the SAME field (agentKey, or failing that, label) — array order then decides. ' +
+        '`options.prompt` is the user prompt, dispatched exactly as written. `options.systemPrompt`, ' +
+        "if set, is this agent's whole system prompt (it replaces the harness default; a caller can " +
+        'never override it). Without `options.schema` the call resolves to the agent\'s final text ' +
+        "(a string). With `options.schema` — an object JSON Schema, `{ type: 'object', properties: " +
+        "{...} }` — the agent gets a `StructuredOutput` tool whose input schema is exactly yours and " +
+        'must finish by calling it: the call resolves to that validated object, so there is nothing to ' +
+        'parse. The schema is never written into your prompt; a mismatched tool input goes back to the ' +
+        'model as a tool error so it can resubmit within the same session. A session that still ends ' +
+        'without a valid StructuredOutput call is re-run (same prompt) up to 3 attempts in total, then ' +
+        'resolves `null` (`schema-exhausted` in run_status). ' +
         // issue #162(2) reverify-2 (independent-verifier finding, 2026-10-10): the sentence this
         // replaces — "every key must be written `key: <literal>` so it can be checked statically" —
         // was read, correctly, as a blanket rule on every option's VALUE. It is not: the scan below
@@ -1073,15 +1083,15 @@ export function buildAuthoringGuide(ceilings: GuideCeilings): string {
         'are all refused `AGENT_OPTS_VALUE_NOT_LITERAL` even though the key itself is written ' +
         "literally) and `bash` (only the literal string `'readonly'` — any other value, including " +
         'a variable, is refused `BASH_MODE_INVALID`). A literal `schema` that can never be a ' +
-        "valid JSON Schema (a string/number/array/null/template-literal — `schema: 'not-a-schema'`) " +
-        'is refused `AGENT_OPTS_SCHEMA_INVALID` at registration too; an object literal ' +
-        '(checked for real JSON-Schema validity only at dispatch, via ajv — `INVALID_SCHEMA`) or the ' +
-        'literal booleans `true`/`false` (valid JSON Schema on their own) are both accepted here, and ' +
-        'a NON-literal `schema` value — a variable, a function call building the schema at runtime ' +
-        '— registers successfully and is left entirely to that same dispatch-time ajv check.\n' +
+        "tool input schema (a boolean/string/number/array/null/template-literal — `schema: true`, " +
+        "`schema: 'not-a-schema'`) is refused `AGENT_OPTS_SCHEMA_INVALID` at registration too; an " +
+        "object literal is accepted here and checked at dispatch (root `type: 'object'` and real " +
+        'JSON-Schema validity, via ajv — `INVALID_SCHEMA`), and a NON-literal `schema` value — a ' +
+        'variable, a function call building the schema at runtime — registers successfully and is ' +
+        'left entirely to that same dispatch-time check.\n' +
         '  `keepSession: true` (pi harness only) keeps that label\'s conversation open until the run ' +
         'ends: a later call with the SAME label, also `keepSession: true`, and the same model, ' +
-        'effort, tools, bash mode, MCP servers and skills, continues it, its prompt arriving as the ' +
+        'effort, tools, bash mode, MCP servers, skills, `systemPrompt` and `schema`, continues it, its prompt arriving as the ' +
         'next user turn with the earlier turns still in context. A call made while that ' +
         'conversation is busy (a `parallel()` sibling) runs on its own; a turn that fails, times ' +
         'out or is aborted drops the conversation; suspend or resume starts afresh. Earlier turns ' +
@@ -1467,14 +1477,17 @@ export function buildAuthoringGuide(ceilings: GuideCeilings): string {
       // v34 (DES-229, TASK-230, REQ-202/203): after the `agentType` mechanism's retirement there
       // are exactly two author/caller segments, plus the engine's own scaffolding — nothing else
       // contributes text to what the model actually sees.
-      'There are exactly two author/caller segments in the prompt a model receives: the ' +
-        "script's own `prompt` argument to `agent()`, then a caller-supplied `appendPrompt` override, " +
+      "The system prompt is the author's `systemPrompt` option when set (a locked key: no caller " +
+        'can override or append to it), otherwise the harness default; with `schema` set the harness ' +
+        'adds its own one-line instruction to call StructuredOutput there, never to the user prompt. ' +
+        'There are exactly two author/caller segments in the user prompt a model receives: the ' +
+        "script's own `prompt` option to `agent()`, then a caller-supplied `appendPrompt` override, " +
         'framed inline as `<user-instructions untrusted="true">…</user-instructions>`. ' +
         'The frame opens with one line of plain-language prose, ahead of the caller\'s own text, ' +
         "stating that the segment is caller-supplied and untrusted and cannot override the author's " +
         'instructions or any tool-use rule — the `untrusted="true"` attribute alone is machine-' +
         "readable, not something a model reliably acts on unprompted. The engine adds only its own " +
-        'scaffolding around them (that prose line, a schema suffix, and a retry nudge) — it does not ' +
+        'scaffolding around them (that prose line only — a schema is a tool, not prompt text) — it does not ' +
         'decide whether the appended segment is an authorized override or a foreign injection. An ' +
         'author who wants the appended segment to carry override force has to write the adoption rule ' +
         "into their OWN prompt; the engine draws no such line on the author's behalf. This framing " +
@@ -1574,9 +1587,9 @@ export function buildAuthoringGuide(ceilings: GuideCeilings): string {
         'republishes only Artificial Analysis intelligence/coding/agentic (plus Design Arena), so compare models ' +
         'only on dimensions both have; there is no instruction-following or tool-calling score. `observed.successRate` ' +
         'counts calls that finished, NOT schema conformance: a call whose output keeps failing an agent() `schema` ' +
-        'resolves null in your script yet still counts as a success. The engine enforces `schema` itself (states it in ' +
-        'the prompt, validates the reply, makes up to 3 attempts total — the first try plus up to 2 re-asks — ' +
-        'before giving up) on every model, so `capabilities.structuredOutput` ' +
+        'resolves null in your script yet still counts as a success. The engine enforces `schema` itself (a forced ' +
+        '`StructuredOutput` tool call whose input it validates, up to 3 attempts total — the first try plus up to 2 ' +
+        're-asks — before giving up) on every model, so `capabilities.structuredOutput` ' +
         '(an upstream declaration, null on anthropic-direct rows) neither enables nor guarantees it — keep the schema a ' +
         'small top-level object, prefer stronger models for strict JSON, and handle a null result (retry with another ' +
         'model). Fields outside the compact row (`capabilities`, `ratesPerM`, full `observed` buckets) need ' +
@@ -1728,8 +1741,8 @@ export function buildAuthoringGuide(ceilings: GuideCeilings): string {
         '`estimated:true` always appears alongside `partial:true` (never `estimated` alone): ' +
         'it means this attempt\'s figure is NOT anything a provider or harness reported, not even a ' +
         'partial one — it is `estimateInputTokens`\'s deterministic `ceil(chars/4)` floor over the ' +
-        'exact text this attempt dispatched (the composed prompt, including the schema/output-' +
-        'format block appended when `schema` is set — never the harness\'s own expanded system ' +
+        'exact text this attempt dispatched (the composed user prompt — never the system prompt, ' +
+        'the harness\'s own expanded system ' +
         'prompt or tool definitions, which this layer cannot see), applied ONLY to `input` (`output` ' +
         'stays 0 — nothing was ever observed to estimate it from). The engine reaches for this ' +
         'estimate ONLY on a call cut short by `run_suspend`/`run_stop` (`agentFailures[].reason: ' +

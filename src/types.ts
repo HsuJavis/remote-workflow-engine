@@ -234,7 +234,13 @@ export interface PriceBook {
 export interface AgentOpts {
   label?: string;
   phase?: string;
+  /** JSON Schema (root `{type:'object', ...}`) the agent's answer must satisfy. When set, the agent
+   *  is given a `StructuredOutput` tool and must end by calling it; the tool's validated input is
+   *  what `agent()` returns. The prompt is never rewritten to describe the schema. */
   schema?: object;
+  /** The author's own system prompt for this agent — replaces the harness default entirely.
+   *  Author-locked (written in the script, never overridable by a caller). */
+  systemPrompt?: string;
   model?: string;
   effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   /** issue #24/#22: per-call total timeout in ms. Overrides the gateway's configured default in BOTH
