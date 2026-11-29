@@ -475,6 +475,33 @@ function createJailedBashOps(config: PiChildConfig, sandbox: PiChildSandboxConfi
   };
 }
 
+/** Name of the tool `agent()`'s `opts.schema` is enforced through — the same name the Claude CLI
+ *  gives its own `outputFormat` tool, so an author sees one name whichever harness ran. */
+const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
+
+/** How many times the child re-asks, inside the SAME session, when the model ends a turn without
+ *  calling StructuredOutput. Each nudge is an engine-authored user turn; the author's own prompt is
+ *  never altered. */
+const STRUCTURED_OUTPUT_NUDGES = 2;
+const STRUCTURED_OUTPUT_NUDGE =
+  'You ended without calling the StructuredOutput tool. Call it now, exactly once, with your final answer as its input. Do not reply with text.';
+
+/** A tool whose input schema IS `schema`: pi validates every call's arguments against it before
+ *  `execute` runs (a mismatch goes back to the model as a tool error, so it can resubmit), and a
+ *  valid call is recorded through `onSubmit` and ends the run (`terminate`). */
+function buildStructuredOutputTool(schema: Record<string, unknown>, onSubmit: (value: unknown) => void): ToolDefinition<any, any, any> {
+  return {
+    name: STRUCTURED_OUTPUT_TOOL,
+    label: STRUCTURED_OUTPUT_TOOL,
+    description: 'Submit your final answer. Its input must match the required schema exactly; it is the only part of your reply that is returned.',
+    parameters: schema as any,
+    async execute(_toolCallId: string, params: unknown) {
+      onSubmit(params);
+      return { content: [{ type: 'text' as const, text: 'Structured output recorded.' }], details: undefined, terminate: true };
+    },
+  };
+}
+
 /** Translates `config.tools` (already-mapped pi names, pre-validated by the parent —
  *  TOOL_UNSUPPORTED_BY_HARNESS never reaches this far) into `customTools` + jailed/sandboxed
  *  operations, per spec "Tool mapping" / "File jail" / "Bash". `noTools:'builtin'` is the OTHER
@@ -633,6 +660,12 @@ export async function runPiChildSession(
   }
   const model = await resolveModel(config, runtime);
   const customTools = buildCustomTools(config, deps);
+  // `undefined` = never submitted; a submission is kept as `{ value }` so a literal `null` answer
+  // is still distinguishable from "no call".
+  let submitted: { value: unknown } | undefined;
+  if (config.schema !== undefined) {
+    customTools.push(buildStructuredOutputTool(config.schema, (value) => { submitted ??= { value }; }));
+  }
   const mcpDeclared = Object.keys(config.mcp ?? {}).length > 0;
   const resourceLoader = await buildResourceLoader(config);
 
@@ -792,10 +825,16 @@ export async function runPiChildSession(
   });
 
   // One user turn: ends in exactly one `error` or one `final` event. Returns whether it succeeded.
+  // With a schema, each turn needs its own StructuredOutput submission: up to
+  // STRUCTURED_OUTPUT_NUDGES reminders inside the same turn, then `missing`.
   const runTurn = async (prompt: string): Promise<boolean> => {
     erroredOut = false;
+    submitted = undefined;
     try {
       await session.prompt(prompt);
+      for (let nudge = 0; config.schema !== undefined && submitted === undefined && !erroredOut && nudge < STRUCTURED_OUTPUT_NUDGES; nudge++) {
+        await session.prompt(STRUCTURED_OUTPUT_NUDGE);
+      }
     } catch (err) {
       emit({ t: 'error', message: err instanceof Error ? err.message : String(err) });
       return false;
@@ -808,6 +847,9 @@ export async function runPiChildSession(
       text: last ?? '',
       usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, // the parent sums message_end usage; this is a text-only convenience field
       stopReason: 'stop',
+      ...(config.schema !== undefined
+        ? { structured: submitted ?? { missing: `the session ended without calling the ${STRUCTURED_OUTPUT_TOOL} tool (after ${STRUCTURED_OUTPUT_NUDGES} reminders)` } }
+        : {}),
     });
     return true;
   };

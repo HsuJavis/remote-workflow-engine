@@ -928,11 +928,9 @@ export const TOOL_SPECS = [
       'same-value call is unreachable by label alone. ' +
       "A cross-principal read of another principal's run is audited. " +
       'Secret values are replaced with \u2039secret:NAME\u203a markers in persisted transcripts. ' +
-      // v34 (DES-229, TASK-230, REQ-202/203): the retired agentType/systemPrompt harness sentence
-      // is replaced by the two-segment truth \u2014 there is no separate systemPrompt slot any more.
-      'harness.prompt is the verbatim string dispatched to the model: the script\'s own prompt, ' +
+      'harness.prompt is the verbatim user prompt dispatched to the model: the script\'s own prompt, ' +
       'then any appendPrompt override framed inline with its <user-instructions untrusted="true">\u2026' +
-      '</user-instructions> delimiters. ' +
+      '</user-instructions> delimiters (the agent\'s systemPrompt is not part of it). ' +
       // Issue #106: the session's own system/init snapshot, and the warning derived from it.
       'For an agent with declared MCP servers, harness.mcpStatus is [{server, status, tools}] as the CLI ' +
       'reported them when the session started, i.e. what the model\'s first turn was built with: status is ' +

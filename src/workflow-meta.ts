@@ -384,6 +384,7 @@ const LOCKED_PARAM_KEYS = new Set<string>(TUNABLE_KEYS);
 const AGENT_OPT_KEYS: Record<keyof AgentOpts | 'prompt', true> = {
   prompt: true, label: true, phase: true, schema: true, model: true, effort: true,
   timeoutMs: true, isolation: true, mcp: true, allowedTools: true, bash: true, keepSession: true,
+  systemPrompt: true,
 };
 
 /** v34 (DES-224, ARCH-138, TASK-229, REQ-203): agent() options keys that USED to work and now
@@ -392,7 +393,7 @@ const AGENT_OPT_KEYS: Record<keyof AgentOpts | 'prompt', true> = {
  *  without this map the key would fall through to the generic `PARAM_UNKNOWN` unknown-key branch
  *  with no signal that it once worked. Consulted BEFORE the unknown-key check, never instead of it. */
 export const RETIRED_AGENT_OPT_KEYS: Record<string, string> = {
-  agentType: "not supported — there is no server-side agent definition; put the system prompt in your script's own prompt (workflow_authoring_guide → prompt layering)",
+  agentType: "not supported — there is no server-side agent definition; write it in agent()'s own systemPrompt option (workflow_authoring_guide → prompt layering)",
 };
 
 /** The keys an author may actually write, in the refusal message: the closed set MINUS the tunables,
@@ -406,8 +407,8 @@ const AGENT_OPT_NEAR_MISSES: Record<string, string> = {
   tools: 'allowedTools',
   allowed_tools: 'allowedTools',
   tool: 'allowedTools',
-  system: "your script's own prompt — see workflow_authoring_guide → prompt layering",
-  systemPrompt: "your script's own prompt — see workflow_authoring_guide → prompt layering",
+  system: 'systemPrompt',
+  system_prompt: 'systemPrompt',
   name: 'label',
   timeout: 'timeoutMs',
   // `skills` is advertised in `LOCKED_KEYS` but is not an `agent()` option — it is declared per
@@ -464,16 +465,15 @@ function splitTopLevel(text: string): string[] {
 
 /** Issue #162 item C: a plain text-start check (no AST — the obvious cases need nothing heavier),
  *  deliberately narrow and false-positive-free: `true` for a string/number/array/null/undefined/
- *  template-literal `schema` value, which can NEVER be a valid JSON Schema (ajv itself would refuse
- *  any of these — "schema must be object or boolean"). `false` for an object literal (`{...}` —
- *  its INNER shape is still ajv's job at dispatch, not this scan's), the literal booleans `true`/
- *  `false` (valid per the JSON Schema spec itself), and anything else this text-level check cannot
- *  rule out (an identifier, a member/call expression, a ternary, …) — those are left to the
- *  existing runtime `ajv.compile` guard (agent-executor.ts), unchanged. */
+ *  template-literal or boolean `schema` value, which can never be the StructuredOutput tool's input
+ *  schema (a tool input is always a JSON object). `false` for an object literal (`{...}` — its
+ *  INNER shape, including `type: 'object'` at the root, is the runtime guard's job at dispatch, not
+ *  this scan's) and anything else this text-level check cannot rule out (an identifier, a
+ *  member/call expression, a ternary, …) — those are left to the runtime guard (agent-executor.ts). */
 function isObviousNonSchemaLiteral(text: string): boolean {
   const t = text.trim();
-  if (t === 'true' || t === 'false' || t.startsWith('{')) return false;
-  if (t === 'null' || t === 'undefined') return true;
+  if (t.startsWith('{')) return false;
+  if (t === 'true' || t === 'false' || t === 'null' || t === 'undefined') return true;
   const c = t[0];
   return c === "'" || c === '"' || c === '`' || c === '[' || (c !== undefined && /[0-9-]/.test(c));
 }
@@ -865,7 +865,7 @@ export function scanAgentCalls(script: string): AgentCallScan {
               line,
               code: 'AGENT_OPTS_SCHEMA_INVALID',
               key,
-              hint: "'schema' must be a JSON Schema object (or the literal boolean true/false) — a string/number/array/null/template-literal can never be a valid JSON Schema. Write 'schema: { type: ..., properties: {...} }' instead",
+              hint: "'schema' must be an object JSON Schema — it becomes the StructuredOutput tool's input schema, so a boolean/string/number/array/null/template-literal can never be one. Write 'schema: { type: 'object', properties: {...} }' instead",
             });
           }
         }

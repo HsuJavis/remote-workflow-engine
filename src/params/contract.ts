@@ -28,7 +28,7 @@ export type { ModelCatalogSnapshot } from '../providers.js';
 // `workflow_describe.lockedKeys` — so the name in it must be the name an author would write.
 // Issue #78(c): `bash` (the agent() option `bash:'readonly'`) is author-locked like `allowedTools` —
 // a run_start override must never turn a read-only shell back into a writable one.
-export const LOCKED_KEYS = ['prompt', 'allowedTools', 'bash', 'skills', 'mcp', 'workdir', 'cwd'] as const;
+export const LOCKED_KEYS = ['prompt', 'systemPrompt', 'allowedTools', 'bash', 'skills', 'mcp', 'workdir', 'cwd'] as const;
 export const TUNABLE_KEYS = ['model', 'effort', 'timeoutMs', 'appendPrompt'] as const;
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';

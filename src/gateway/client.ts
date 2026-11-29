@@ -149,6 +149,11 @@ export type GatewayResult =
        *  resolution target) — present only on a call that went through a LiteLLM proxy, absent on a
        *  direct-to-provider dispatch (there is no cloak to report). */
       proxyModel?: string;
+      /** Set by a gateway that enforced `opts.schema` through a `StructuredOutput` tool: `value` is
+       *  the tool input the model submitted (the executor still validates it), `missing` says why
+       *  the session ended without one. When present it is authoritative — the executor never
+       *  falls back to parsing `content`. Absent only from a gateway that has no such tool. */
+      structuredOutput?: { value: unknown } | { missing: string };
       /** issue #127: `true` iff `tokens` is a lower-bound accumulated sum rather than the provider's
        *  own finalized total — see `AgentRecord.partial`'s own doc for when that happens. Only ever
        *  set when retrying a call whose earlier attempt(s) contributed a partial figure (the ok:true
@@ -359,9 +364,51 @@ function abortedBeforeDispatch(provider: string): AttemptFailure {
 }
 
 /** Real provider call — one impl per provider, all sharing the same bounded-timeout contract. */
+/** The forced-tool name direct-fetch uses for `opts.schema` — the same name the Claude CLI and pi
+ *  harness use, so the transcript reads the same whichever transport ran. */
+const DIRECT_STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
+const DIRECT_STRUCTURED_OUTPUT_DESCRIPTION = 'Submit your final answer. Its input must match the required schema exactly.';
+
+/** Anthropic-Messages body fields for `systemPrompt` + `schema` (direct and LiteLLM-proxy arms):
+ *  the schema becomes a tool the model is FORCED to call (`tool_choice`), never prompt text. */
+function anthropicShapeFields(opts: AgentOpts): Record<string, unknown> {
+  return {
+    ...(opts.systemPrompt !== undefined ? { system: opts.systemPrompt } : {}),
+    ...(opts.schema !== undefined
+      ? {
+          tools: [{ name: DIRECT_STRUCTURED_OUTPUT_TOOL, description: DIRECT_STRUCTURED_OUTPUT_DESCRIPTION, input_schema: opts.schema }],
+          tool_choice: { type: 'tool', name: DIRECT_STRUCTURED_OUTPUT_TOOL },
+        }
+      : {}),
+  };
+}
+
+/** Reads the forced tool's input back off an Anthropic-Messages response. */
+function anthropicStructured(opts: AgentOpts, data: any): { structuredOutput?: { value: unknown } | { missing: string } } {
+  if (opts.schema === undefined) return {};
+  const block = Array.isArray(data?.content)
+    ? data.content.find((c: any) => c?.type === 'tool_use' && c?.name === DIRECT_STRUCTURED_OUTPUT_TOOL)
+    : undefined;
+  return { structuredOutput: block !== undefined ? { value: block.input } : { missing: `the response carried no ${DIRECT_STRUCTURED_OUTPUT_TOOL} tool call` } };
+}
+
+/** Reads the forced function call's arguments back off an OpenAI-shaped chat completion. */
+function openAiStructured(data: any): { value: unknown } | { missing: string } {
+  const call = (data?.choices?.[0]?.message?.tool_calls ?? []).find((c: any) => c?.function?.name === DIRECT_STRUCTURED_OUTPUT_TOOL);
+  if (call === undefined) return { missing: `the response carried no ${DIRECT_STRUCTURED_OUTPUT_TOOL} tool call` };
+  return jsonTextStructured(call.function.arguments);
+}
+
+/** A JSON text the transport produced under the schema constraint (function arguments, ollama
+ *  `format` output) — unparseable text is a missing value, not something to dig JSON out of. */
+function jsonTextStructured(text: unknown): { value: unknown } | { missing: string } {
+  if (typeof text !== 'string') return text !== undefined && text !== null ? { value: text } : { missing: 'the response carried no structured output' };
+  try { return { value: JSON.parse(text) }; } catch { return { missing: 'the structured output was not valid JSON' }; }
+}
+
 async function callProvider(
   target: ProviderTarget,
-  req: { prompt: string; runId: string; agentId: string },
+  req: { prompt: string; runId: string; agentId: string; opts: AgentOpts },
   timeoutMs: number,
   fetchImpl: typeof fetch,
   signal?: AbortSignal,
@@ -387,7 +434,7 @@ async function callProvider(
           method: 'POST',
           signal: controller.signal,
           headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', ...correlationHeaders },
-          body: JSON.stringify({ model: target.model, max_tokens: 1024, messages: [{ role: 'user', content: req.prompt }], ...effortBodyFields(applied) }),
+          body: JSON.stringify({ model: target.model, max_tokens: 1024, messages: [{ role: 'user', content: req.prompt }], ...anthropicShapeFields(req.opts), ...effortBodyFields(applied) }),
         });
         if (!res.ok) return terminalHttpFailure('anthropic', res.status >= 500 ? 'unreachable' : 'terminal', res);
         const data = (await res.json()) as any;
@@ -403,6 +450,7 @@ async function callProvider(
             cacheRead: data.usage?.cache_read_input_tokens ?? 0, cacheWrite: data.usage?.cache_creation_input_tokens ?? 0,
           },
           content,
+          ...anthropicStructured(req.opts, data),
           ...(anthropicGaps.length > 0 ? { unmapped: anthropicGaps } : {}),
         };
       }
@@ -419,7 +467,20 @@ async function callProvider(
           // and proxy (callViaLiteLLMProxy) branches — a no-op `{}` today (VAL-186: `wireEffort`'s
           // openrouter arm never resolves `applied:true`), but the branch shape now matches its
           // siblings instead of silently omitting the field.
-          body: JSON.stringify({ model: target.model, messages: [{ role: 'user', content: req.prompt }], ...effortBodyFields(applied) }),
+          body: JSON.stringify({
+            model: target.model,
+            messages: [
+              ...(req.opts.systemPrompt !== undefined ? [{ role: 'system', content: req.opts.systemPrompt }] : []),
+              { role: 'user', content: req.prompt },
+            ],
+            ...(req.opts.schema !== undefined
+              ? {
+                  tools: [{ type: 'function', function: { name: DIRECT_STRUCTURED_OUTPUT_TOOL, description: DIRECT_STRUCTURED_OUTPUT_DESCRIPTION, parameters: req.opts.schema } }],
+                  tool_choice: { type: 'function', function: { name: DIRECT_STRUCTURED_OUTPUT_TOOL } },
+                }
+              : {}),
+            ...effortBodyFields(applied),
+          }),
         });
         if (!res.ok) return terminalHttpFailure('openrouter', res.status >= 500 ? 'unreachable' : 'terminal', res);
         const data = (await res.json()) as any;
@@ -435,6 +496,7 @@ async function callProvider(
             cacheRead: data.usage?.prompt_tokens_details?.cached_tokens ?? 0, cacheWrite: data.usage?.cache_write_tokens ?? 0,
           },
           content: data.choices?.[0]?.message?.content,
+          ...(req.opts.schema !== undefined ? { structuredOutput: openAiStructured(data) } : {}),
           ...(openrouterGaps.length > 0 ? { unmapped: openrouterGaps } : {}),
         };
       }
@@ -444,7 +506,13 @@ async function callProvider(
           method: 'POST',
           signal: controller.signal,
           headers: { 'content-type': 'application/json', ...correlationHeaders },
-          body: JSON.stringify({ model: target.model, prompt: req.prompt, stream: false }),
+          // ollama's own constrained decoding (`format` takes a JSON Schema) stands in for a forced
+          // tool call here: /api/generate has no tools.
+          body: JSON.stringify({
+            model: target.model, prompt: req.prompt, stream: false,
+            ...(req.opts.systemPrompt !== undefined ? { system: req.opts.systemPrompt } : {}),
+            ...(req.opts.schema !== undefined ? { format: req.opts.schema } : {}),
+          }),
         });
         if (!res.ok) return terminalHttpFailure('ollama', res.status === 404 ? 'terminal' : 'unreachable', res);
         const data = (await res.json()) as any;
@@ -459,6 +527,7 @@ async function callProvider(
             cacheRead: 0, cacheWrite: 0,
           },
           content: data.response,
+          ...(req.opts.schema !== undefined ? { structuredOutput: jsonTextStructured(data.response) } : {}),
           ...(ollamaGaps.length > 0 ? { unmapped: ollamaGaps } : {}),
         };
       }
@@ -489,7 +558,7 @@ async function callViaLiteLLMProxy(
   proxy: LiteLLMProxyManager,
   ref: string,
   target: ProviderTarget,
-  req: { prompt: string; runId: string; agentId: string },
+  req: { prompt: string; runId: string; agentId: string; opts: AgentOpts },
   timeoutMs: number,
   fetchImpl: typeof fetch,
   signal?: AbortSignal,
@@ -520,7 +589,7 @@ async function callViaLiteLLMProxy(
       },
       // 2026-09-26: the RAW full ref, matching the static LiteLLM model_list wildcard entries
       // (`generateLiteLLMConfig`) — no cloak, no per-model registered row.
-      body: JSON.stringify({ model: ref, max_tokens: 1024, messages: [{ role: 'user', content: req.prompt }], ...effortBodyFields(applied) }),
+      body: JSON.stringify({ model: ref, max_tokens: 1024, messages: [{ role: 'user', content: req.prompt }], ...anthropicShapeFields(req.opts), ...effortBodyFields(applied) }),
     });
     if (!res.ok) return terminalHttpFailure(target.provider, res.status >= 500 ? 'unreachable' : 'terminal', res);
     const data = (await res.json()) as any;
@@ -536,6 +605,7 @@ async function callViaLiteLLMProxy(
         cacheRead: data.usage?.cache_read_input_tokens ?? 0, cacheWrite: data.usage?.cache_creation_input_tokens ?? 0,
       },
       content,
+      ...anthropicStructured(req.opts, data),
       ...(proxyGaps.length > 0 ? { unmapped: proxyGaps } : {}),
     };
   } catch (err) {

@@ -476,6 +476,10 @@ function isInsideWorkspace(candidate: string, root: string): boolean {
 // mechanism's own honesty is stated where it lives, not repeated here a third way.
 const PATH_ARG_FIELDS = ['file_path', 'path', 'notebook_path'] as const;
 
+/** The tool the CLI injects for `Options.outputFormat` (verified against the bundled CLI's init
+ *  message: present even with `tools: []`). */
+export const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
+
 function extractCandidatePaths(input: Record<string, unknown>, blockedPath?: string): string[] {
   const out: string[] = [];
   if (typeof blockedPath === 'string' && blockedPath.length > 0) out.push(blockedPath);
@@ -519,6 +523,9 @@ function toolUsePreCheck(
   extraReadRoots: readonly string[] = [],
 ): { behavior: 'allow' } | { behavior: 'deny'; message: string } {
   if (root === undefined) return { behavior: 'allow' }; // no workspace known → nothing to enforce
+  // The CLI's `outputFormat` tool touches no file: its input is the agent's answer, whose fields
+  // may well be named `path`/`file_path` (a finding's location) without naming anything to open.
+  if (toolName === STRUCTURED_OUTPUT_TOOL) return { behavior: 'allow' };
   const isReadOnlyTool = READ_ONLY_FILE_TOOLS.has(toolName);
   for (const candidate of candidates) {
     const resolved = resolveAgainstWorkspace(candidate, root);
@@ -1533,6 +1540,11 @@ export class ClaudeAgentSdkGatewayClient implements GatewayClient {
       // v26 (DES-179, ARCH-117, TASK-179): `wireEffort` already resolved the flat `Options.effort`
       // field alongside `thinking` above — set only when it actually applies (the anthropic arm).
       if (wired.effort !== undefined) options.effort = wired.effort;
+      // The author's own system prompt replaces the SDK default; absent, the SDK default applies.
+      if (req.opts.systemPrompt !== undefined) options.systemPrompt = req.opts.systemPrompt;
+      // `opts.schema` -> the CLI's StructuredOutput tool (always injected, whatever `tools` says);
+      // its validated input comes back as the result message's `structured_output` (`_drain`).
+      if (req.opts.schema !== undefined) options.outputFormat = { type: 'json_schema', schema: req.opts.schema as Record<string, unknown> };
       // v41 (DES-280, REQ-232, TASK-278): skips the SDK's own `process.report.getReport()`-driven
       // per-call CLI-path detection — nothing else in `options` changes. Absent entirely (never a
       // key set to `undefined`) when unresolved, so the SDK falls back to its own lookup unchanged.
@@ -1650,7 +1662,7 @@ export class ClaudeAgentSdkGatewayClient implements GatewayClient {
         attemptUsage = cumulative;
         req.onUsage?.(cumulative);
       };
-      const drain = this._drain(session, req.opts.model, req.onEvent, onInit, onUsage);
+      const drain = this._drain(session, req.opts.model, req.onEvent, onInit, onUsage, req.opts.schema !== undefined);
 
       // issue #22: name the culprit on any failure that lacks its own detail — so a timeout/unreachable
       // is diagnosable ("which alias→model?") instead of an opaque reason. modelName is the resolved
@@ -1717,7 +1729,7 @@ export class ClaudeAgentSdkGatewayClient implements GatewayClient {
    *  SAME `message.id` with a growing `usage`, which `UsageAccumulator`'s per-id MAX already tolerates
    *  defensively, but turning partials on was never evaluated against the dedup assumption below it
    *  (every `message.id` seen here is a COMPLETE turn) and is out of this fix's scope. */
-  private async _drain(session: ReturnType<QueryImpl>, model: string | undefined, onEvent?: (ev: TranscriptEvent) => void | Promise<void>, onInit?: (init: { tools?: unknown; mcp_servers?: unknown }) => Promise<void>, onUsage?: (cumulative: Tokens) => void): Promise<GatewayResult> {
+  private async _drain(session: ReturnType<QueryImpl>, model: string | undefined, onEvent?: (ev: TranscriptEvent) => void | Promise<void>, onInit?: (init: { tools?: unknown; mcp_servers?: unknown }) => Promise<void>, onUsage?: (cumulative: Tokens) => void, structured = false): Promise<GatewayResult> {
     const events: TranscriptEvent[] = [];
     // v26 (DES-171, ARCH-111): unmapped `system` subtypes observed this call — counted, never
     // their payload (see BENIGN_SYSTEM_SUBTYPES/sanitizeSubtype above).
@@ -1793,6 +1805,16 @@ export class ClaudeAgentSdkGatewayClient implements GatewayClient {
           else { events.push(...evs); }
           continue;
         }
+        // `outputFormat` (StructuredOutput tool) exhausted the CLI's own in-session validation
+        // retries: a schema outcome, not a gateway failure — the executor decides what happens next.
+        if (structured && msg.subtype === 'error_max_structured_output_retries') {
+          const m = msg as unknown as { errors?: string[] };
+          const why = Array.isArray(m.errors) && m.errors.length > 0 ? m.errors.join('; ') : 'the StructuredOutput tool input never validated';
+          return {
+            ok: true, provider: 'claude-agent-sdk', model: model!, tokens: extractTokens(msg, unmapped), content: '',
+            structuredOutput: { missing: `error_max_structured_output_retries: ${why}` }, events, unmapped,
+          };
+        }
         if (msg.subtype !== 'success' || msg.is_error) {
           // send-back item 2 (verify-b, 2026-09-26): the real SDK result shape for a failure
           // (`SDKResultError`, sdk.d.ts) carries its diagnostic text on `errors: string[]`
@@ -1832,6 +1854,13 @@ export class ClaudeAgentSdkGatewayClient implements GatewayClient {
           model: model!,
           tokens: extractTokens(msg, unmapped),
           content: msg.result,
+          // A session can end `success` without ever calling StructuredOutput (the model answered in
+          // prose instead) — that is a missing value, never something to recover from `result`.
+          ...(structured
+            ? { structuredOutput: msg.structured_output !== undefined
+                ? { value: msg.structured_output }
+                : { missing: 'the session ended without calling the StructuredOutput tool' } }
+            : {}),
           events,
           unmapped,
         };
