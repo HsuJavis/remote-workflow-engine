@@ -41,6 +41,8 @@ export const MAX_AUDIO_RESPONSE_BYTES = 33_554_432;
 export const MAX_EMBED_RESPONSE_BYTES = 33_554_432;
 /** rerank(): scores for at most 256 documents (the provider may echo the documents back). */
 export const MAX_RERANK_RESPONSE_BYTES = 8_388_608;
+/** transcribe(): the transcript JSON (verbose segments are never asked for). */
+export const MAX_TRANSCRIBE_RESPONSE_BYTES = 4_194_304;
 export const IMAGE_USAGE_INCLUDE = true; // Gate 7.5 may flip; not a key
 
 export interface AttemptObservation {
@@ -793,4 +795,46 @@ export async function runRerank(
     },
   );
   return { results: value, attempts, providerMsTotal, backoffMsTotal, spends };
+}
+
+/** transcribe()'s provider call — OpenRouter `POST /audio/transcriptions` with the audio inline as
+ *  base64 `input_audio` (JSON in, JSON out; the seam reads the body's `usage.cost`). A 2xx body
+ *  without a string `text` is `malformed` (not retried); an empty transcript (silence) is valid. */
+export async function runTranscribe(
+  req: { model: string; audio: Buffer; format: string; language: string | undefined; prompt: string | undefined; timeoutMs: number; retries: number; runSignal: AbortSignal; label?: string },
+  deps: DirectDeps,
+): Promise<{ text: string; attempts: number; providerMsTotal: number; backoffMsTotal: number; spends: FailedSpend[] }> {
+  const body = JSON.stringify({
+    model: req.model,
+    input_audio: { data: req.audio.toString('base64'), format: req.format },
+    ...(req.language !== undefined ? { language: req.language } : {}),
+    ...(req.prompt !== undefined ? { prompt: req.prompt } : {}),
+  });
+  const { value, attempts, providerMsTotal, backoffMsTotal, spends } = await runWithRetry(
+    'transcribe',
+    req.label,
+    req.timeoutMs,
+    req.retries,
+    req.runSignal,
+    deps,
+    MAX_TRANSCRIBE_RESPONSE_BYTES,
+    async (fetchImpl, signal) => {
+      try {
+        const res = await fetchImpl(`${OPENROUTER_BASE_URL}/audio/transcriptions`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${deps.resolveKey() ?? ''}`, 'content-type': 'application/json' },
+          body,
+          signal,
+        });
+        if (!res.ok) return { piStop: 'error', hasOutput: false, malformed: false, value: '' };
+        const parsed = (await res.json()) as { text?: unknown } | null;
+        const text = parsed !== null && typeof parsed === 'object' ? parsed.text : undefined;
+        if (typeof text !== 'string') return { piStop: 'stop', hasOutput: true, malformed: true, value: '' };
+        return { piStop: 'stop', hasOutput: true, malformed: false, value: text };
+      } catch {
+        return { piStop: 'error', hasOutput: false, malformed: false, value: '' };
+      }
+    },
+  );
+  return { text: value, attempts, providerMsTotal, backoffMsTotal, spends };
 }

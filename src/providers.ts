@@ -241,6 +241,7 @@ export function checkModelRef(ref: unknown, catalog: ModelCatalogSnapshot = EMPT
 const MODALITY_RULES: Partial<Record<PrimitiveTypeCheck, { modalities: readonly string[]; modelType: ModelType }>> = {
   embedding: { modalities: ['embeddings', 'embedding'], modelType: 'embedding' },
   rerank: { modalities: ['rerank'], modelType: 'rerank' },
+  transcription: { modalities: ['transcription'], modelType: 'stt' },
 };
 
 const REQUIRED_MODEL_TYPE: Record<'agent' | 'decision', ModelType> = {

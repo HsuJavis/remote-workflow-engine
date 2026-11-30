@@ -3620,6 +3620,15 @@ export class RunManager {
         throw err;
       }
     }
+    if (impl.load !== undefined) {
+      try {
+        input = await impl.load(input, { root });
+      } catch (err) {
+        this._recordPrimitiveRefusal(entry, framePath, callSeq, err);
+        this._emitPrimitiveCall({ runId, callSeq, primitive: kind, label, model, attempt: 0, outcome: 'refused', errorCode: (err as { code?: string }).code ?? 'IMAGE_PATH_REFUSED' });
+        throw err;
+      }
+    }
     const key = primitiveCallKey(kind, label, model, impl.keyInputs(input));
     if (entry.cachePlan) {
       const cached = entry.cachePlan.replay(callSeq, key);

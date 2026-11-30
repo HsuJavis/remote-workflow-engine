@@ -191,6 +191,26 @@ export function validateRerankInput(label: string, opts: unknown): { query: stri
   return { query, documents: documents as string[], topN: topN as number | undefined };
 }
 
+/** transcribe(): the optional context prompt's bound. */
+export const MAX_TRANSCRIBE_PROMPT_BYTES = 4096;
+const LANGUAGE_RE = /^[a-z]{2,3}$/;
+
+/** transcribe()'s closed `{audio, language?, prompt?}` — `audio` a workspace-relative path (read,
+ *  contained and sniffed later, at load), `language` an ISO-639 code, `prompt` optional context. */
+export function validateTranscribeInput(label: string, opts: unknown): { audio: string; language: string | undefined; prompt: string | undefined } {
+  if (!isPlainObject(opts)) invalid('transcribe', label, 'opts', 'must be an object');
+  assertClosedKeys(label, 'transcribe', opts, ['audio', 'language', 'prompt']);
+  const audio = opts['audio'];
+  if (typeof audio !== 'string' || audio.length === 0) invalid('transcribe', label, 'audio', 'must be a non-empty workspace-relative path');
+  if (Buffer.byteLength(audio) > MAX_OUTDIR_BYTES) invalid('transcribe', label, 'audio', `exceeds ${MAX_OUTDIR_BYTES} bytes`);
+  const language = opts['language'];
+  if (language !== undefined && (typeof language !== 'string' || !LANGUAGE_RE.test(language))) invalid('transcribe', label, 'language', "must be a lowercase ISO-639 code such as 'en' or 'zh'");
+  const prompt = opts['prompt'];
+  if (prompt !== undefined && (typeof prompt !== 'string' || prompt.length === 0)) invalid('transcribe', label, 'prompt', 'must be a non-empty string');
+  if (typeof prompt === 'string' && Buffer.byteLength(prompt) > MAX_TRANSCRIBE_PROMPT_BYTES) invalid('transcribe', label, 'prompt', `exceeds ${MAX_TRANSCRIBE_PROMPT_BYTES} bytes`);
+  return { audio, language: language as string | undefined, prompt: prompt as string | undefined };
+}
+
 /** Rejects (IMAGE_PATH_REFUSED, reason 'escape') any outDir that could resolve outside the
  *  workspace — checked on the RAW string (never `path.normalize`d first: `normalize('a/../b')`
  *  collapses to `'b'`, which would silently hide the escape). A lone `'.'` segment (anywhere,

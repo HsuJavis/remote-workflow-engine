@@ -1132,7 +1132,7 @@ describe('v40: decide/generateImage served text (UT-355, DES-276)', () => {
 
   it('the guide states the PRIMITIVE_FAILED message grammar matching DES-267\'s own regex', () => {
     const text = buildAuthoringGuide(CEILINGS);
-    expect(text).toMatch(/\(decide\|generateImage\|generateAudio\|embed\|rerank\) '.*' failed:/);
+    expect(text).toMatch(/\(decide\|generateImage\|generateAudio\|embed\|rerank\|transcribe\) '.*' failed:/);
   });
 
   it('at least one GUIDE_EXAMPLES entry calls decide(...), at least one calls generateImage(...)', () => {
@@ -1161,7 +1161,7 @@ describe('#169: generateAudio served text', () => {
   });
 
   it('states the cost rule: never PRICE_UNKNOWN, reported cost charged, missing cost unpriced', () => {
-    expect(text).toMatch(/`generateAudio\(\)`\/`embed\(\)`\/`rerank\(\)` are never refused this way/);
+    expect(text).toMatch(/`generateAudio\(\)`\/`embed\(\)`\/`rerank\(\)`\/`transcribe\(\)` are never refused this way/);
     expect(text).toMatch(/counts in `unpricedCalls`/);
   });
 

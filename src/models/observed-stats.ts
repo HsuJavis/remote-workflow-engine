@@ -113,6 +113,8 @@ export interface ObservedForRef {
   embed?: CallStats | null;
   /** rerank() calls. */
   rerank?: CallStats | null;
+  /** transcribe() calls. */
+  transcribe?: CallStats | null;
   probeLatencyMs?: number | null;
 }
 
