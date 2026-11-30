@@ -44,7 +44,7 @@ describe('generateSpeech()', () => {
     const view = await pollStatus(mgr, runId);
     expect(view.status, JSON.stringify(view.error ?? null)).toBe('completed');
     expect(stub.calls[0]!.url).toBe('https://openrouter.ai/api/v1/audio/speech');
-    expect(JSON.parse(String(stub.calls[0]!.init!.body))).toEqual({ model: 'hexgrad/kokoro-82m', input: 'Hello there', response_format: 'wav', voice: 'af_heart', instructions: 'calm' });
+    expect(JSON.parse(String(stub.calls[0]!.init!.body))).toEqual({ model: 'hexgrad/kokoro-82m', input: 'Hello there', response_format: 'mp3', voice: 'af_heart', instructions: 'calm' }); // mp3 unless asked otherwise
     const value = ((await mgr.result(runId)) as { value: { files: any[] } }).value;
     expect(value.files).toHaveLength(1);
     expect(value.files[0]).toMatchObject({ mimeType: 'audio/wav', bytes: WAV.length });
@@ -54,12 +54,12 @@ describe('generateSpeech()', () => {
     expect((view.agents ?? []).find((a: any) => a.kind === 'speech')).toMatchObject({ state: 'done', unpriced: true });
   });
 
-  it("format 'mp3' is asked for; bytes of no known audio type are no_output", async () => {
+  it("format 'wav' is asked for when given; bytes of no known audio type are no_output", async () => {
     const { mgr, stub } = manager([bytes(Buffer.from('definitely not audio'), 'audio/mpeg')]);
     const runId = await startScript(mgr, `${META}
-      try { await generateSpeech('say', { text: 'x', format: 'mp3', outDir: 'voice' }); return 'no throw'; } catch (e) { return e.code + ' ' + e.message; }`);
+      try { await generateSpeech('say', { text: 'x', format: 'wav', outDir: 'voice' }); return 'no throw'; } catch (e) { return e.code + ' ' + e.message; }`);
     expect((await pollStatus(mgr, runId)).status).toBe('completed');
-    expect(JSON.parse(String(stub.calls[0]!.init!.body)).response_format).toBe('mp3');
+    expect(JSON.parse(String(stub.calls[0]!.init!.body)).response_format).toBe('wav');
     expect(((await mgr.result(runId)) as { value: string }).value).toMatch(/^PRIMITIVE_FAILED generateSpeech 'say' failed: no_output/);
   });
 

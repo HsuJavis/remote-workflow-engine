@@ -977,8 +977,9 @@ function decideImageSectionBody(): string {
       "provider's own reported cost.\n" +
       "- `await generateSpeech(label, { text, voice?, format?, instructions?, outDir? })` → `{ files }` " +
       "— `text` (≤ 16384 bytes) is read aloud; `voice` is the model's own voice name (models differ; " +
-      "omit it for the model's default); `format` is `'wav'` (default) or `'mp3'` (some models only " +
-      "produce wav); `instructions` an optional speaking style. `files` is exactly one " +
+      "omit it for the model's default; models_list lists no voices — OpenRouter's speech models page " +
+      "does); `format` is `'mp3'` (default; most speech models) or `'wav'` (Gemini TTS, which refuses " +
+      "mp3; most other models refuse wav); `instructions` an optional speaking style. `files` is exactly one " +
       "`{ path, mimeType, bytes, sha256 }` under `outDir` (default `'generated'`), typed by its own " +
       "bytes. The model must be a speech model (models_list `modelType:'tts'`). The provider reports " +
       'no cost for this call, so it counts in `unpricedCalls` (and `budgetEnforceable.usd` turns ' +
