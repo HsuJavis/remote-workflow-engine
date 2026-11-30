@@ -139,6 +139,8 @@ export const EXAMPLE_EMBED_MODEL = 'openrouter/perplexity/pplx-embed-v1-0.6b';
 export const EXAMPLE_RERANK_MODEL = 'openrouter/cohere/rerank-v3.5';
 /** transcribe()'s example ref — a transcription-output model (output ["transcription"]) on OpenRouter. */
 export const EXAMPLE_TRANSCRIBE_MODEL = 'openrouter/openai/whisper-large-v3-turbo';
+/** generateSpeech()'s example ref — a speech-output (TTS) model (output ["speech"]) on OpenRouter. */
+export const EXAMPLE_SPEECH_MODEL = 'openrouter/hexgrad/kokoro-82m';
 
 /** issue #154 B4 + #153 L2: picks the example model ref for the harness actually in scope at render
  *  time — `undefined` (the static `docs/AUTHORING.md`, built once before any host boots, same "can't
@@ -927,7 +929,8 @@ function decideImageSectionBody(): string {
       'loop (no tools, no conversation turns) — a yes/no or structured judgment (`decide`), an ' +
       'image from a prompt and optional input images (`generateImage`), an audio clip from a ' +
       'prompt (`generateAudio`), embedding vectors for texts (`embed`), documents ranked against ' +
-      'a query (`rerank`), or the text of an audio file (`transcribe`):\n\n' +
+      'a query (`rerank`), the text of an audio file (`transcribe`), or text read aloud ' +
+      '(`generateSpeech`):\n\n' +
       "- `await decide(label, { state, questions })` → `{ answers }` — `state` is a plain JSON object " +
       "(your context); `questions` is `{ <id>: { type: 'bool'|'choice'|'score', instructions, criteria } }` " +
       "(bool: `criteria: {true, false}`; choice: `criteria` a map of option -> description; score: " +
@@ -964,10 +967,18 @@ function decideImageSectionBody(): string {
       "context (names, spellings, ≤ 4096 bytes). `text` is the transcript (empty for silence). The " +
       "model must be a transcription model (models_list `modelType:'stt'`). A changed or missing " +
       "audio file on resume re-runs that call and every later one. Each call is charged the " +
-      "provider's own reported cost.\n\n" +
+      "provider's own reported cost.\n" +
+      "- `await generateSpeech(label, { text, voice?, format?, instructions?, outDir? })` → `{ files }` " +
+      "— `text` (≤ 16384 bytes) is read aloud; `voice` is the model's own voice name (models differ; " +
+      "omit it for the model's default); `format` is `'wav'` (default) or `'mp3'` (some models only " +
+      "produce wav); `instructions` an optional speaking style. `files` is exactly one " +
+      "`{ path, mimeType, bytes, sha256 }` under `outDir` (default `'generated'`), typed by its own " +
+      "bytes. The model must be a speech model (models_list `modelType:'tts'`). The provider reports " +
+      'no cost for this call, so it counts in `unpricedCalls` (and `budgetEnforceable.usd` turns ' +
+      'false), never as $0.\n\n' +
       'Each needs its OWN declaration block — `meta.params.decisions.<label>` for `decide()`, ' +
       '`meta.params.images.<label>` for `generateImage()`, `meta.params.audio.<label>` for ' +
-      '`generateAudio()`, `meta.params.embeddings.<label>` for `embed()`, `meta.params.rerank.<label>` for `rerank()`, `meta.params.transcriptions.<label>` for `transcribe()` — the SAME "no implicit engine default" ' +
+      '`generateAudio()`, `meta.params.embeddings.<label>` for `embed()`, `meta.params.rerank.<label>` for `rerank()`, `meta.params.transcriptions.<label>` for `transcribe()`, `meta.params.speech.<label>` for `generateSpeech()` — the SAME "no implicit engine default" ' +
       "shape as `meta.params.agents.<label>`: `model`/`timeoutMs`/`retries` all REQUIRED with a " +
       '`.default` (no `effort`; none of them takes one):\n\n' +
       '```js\n' +
@@ -978,35 +989,36 @@ function decideImageSectionBody(): string {
       `  embeddings: { vec: { model: { type: 'string', default: '${EXAMPLE_EMBED_MODEL}' }, timeoutMs: { type: 'number', default: 30000 }, retries: { type: 'number', default: 1 } } },\n` +
       `  rerank: { rank: { model: { type: 'string', default: '${EXAMPLE_RERANK_MODEL}' }, timeoutMs: { type: 'number', default: 30000 }, retries: { type: 'number', default: 1 } } },\n` +
       `  transcriptions: { notes: { model: { type: 'string', default: '${EXAMPLE_TRANSCRIBE_MODEL}' }, timeoutMs: { type: 'number', default: 120000 }, retries: { type: 'number', default: 1 } } },\n` +
+      `  speech: { narration: { model: { type: 'string', default: '${EXAMPLE_SPEECH_MODEL}' }, timeoutMs: { type: 'number', default: 120000 }, retries: { type: 'number', default: 0 } } },\n` +
       '}\n' +
       '```\n\n' +
       // declared<=>used + provider gate.
-      'Every `decide()`/`generateImage()`/`generateAudio()`/`embed()`/`rerank()`/`transcribe()` label must have a matching ' +
-      '`decisions`/`images`/`audio`/`embeddings`/`rerank`/`transcriptions` entry and ' +
+      'Every `decide()`/`generateImage()`/`generateAudio()`/`embed()`/`rerank()`/`transcribe()`/`generateSpeech()` label must have a matching ' +
+      '`decisions`/`images`/`audio`/`embeddings`/`rerank`/`transcriptions`/`speech` entry and ' +
       'vice versa, the SAME shape as `agents`. `retries` is an integer ' +
       `0..${MAX_PRIMITIVE_RETRIES} (declared and any run override). The codes:\n\n` +
-      "- `DECISION_UNDECLARED`/`IMAGE_UNDECLARED`/`AUDIO_UNDECLARED`/`EMBEDDING_UNDECLARED`/`RERANK_UNDECLARED`/`TRANSCRIPTION_UNDECLARED` — a primitive " +
+      "- `DECISION_UNDECLARED`/`IMAGE_UNDECLARED`/`AUDIO_UNDECLARED`/`EMBEDDING_UNDECLARED`/`RERANK_UNDECLARED`/`TRANSCRIPTION_UNDECLARED`/`SPEECH_UNDECLARED` — a primitive " +
       "call uses a label with no entry in its block → fix: add " +
       '`meta.params.<block>.<label>`.\n' +
-      "- `DECISION_DECLARED_NOT_IN_SCRIPT`/`IMAGE_DECLARED_NOT_IN_SCRIPT`/`AUDIO_DECLARED_NOT_IN_SCRIPT`/`EMBEDDING_DECLARED_NOT_IN_SCRIPT`/`RERANK_DECLARED_NOT_IN_SCRIPT`/`TRANSCRIPTION_DECLARED_NOT_IN_SCRIPT` — a declared label is never " +
+      "- `DECISION_DECLARED_NOT_IN_SCRIPT`/`IMAGE_DECLARED_NOT_IN_SCRIPT`/`AUDIO_DECLARED_NOT_IN_SCRIPT`/`EMBEDDING_DECLARED_NOT_IN_SCRIPT`/`RERANK_DECLARED_NOT_IN_SCRIPT`/`TRANSCRIPTION_DECLARED_NOT_IN_SCRIPT`/`SPEECH_DECLARED_NOT_IN_SCRIPT` — a declared label is never " +
       'called → fix: call it, or delete the declaration.\n' +
       "- `PRIMITIVE_PROVIDER_UNSUPPORTED` — `model.default` does not start `openrouter/` (these " +
       'primitives only ever dispatch through the openrouter gateway, under either ' +
       '`gateway:"sdk"` or `gateway:"pi"`) → fix: use an `openrouter/<model-id>` ref.\n' +
       "- `PRIMITIVE_INPUT_INVALID` — AT DISPATCH: the call's own options object carries an " +
       "unrecognized key (`decide()` accepts only `state`/`questions`; `generateImage()` only " +
-      "`prompt`/`inputImages`/`outDir`; `generateAudio()` only `prompt`/`outDir`; `embed()` only `input`; `rerank()` only `query`/`documents`/`topN`; `transcribe()` only `audio`/`language`/`prompt` — a literal `model`/`timeoutMs`/`retries` there is this " +
+      "`prompt`/`inputImages`/`outDir`; `generateAudio()` only `prompt`/`outDir`; `embed()` only `input`; `rerank()` only `query`/`documents`/`topN`; `transcribe()` only `audio`/`language`/`prompt`; `generateSpeech()` only `text`/`voice`/`format`/`instructions`/`outDir` — a literal `model`/`timeoutMs`/`retries` there is this " +
       "error, not a registration-time one) or a malformed `state`/`questions`/`prompt`/" +
-      "`inputImages`/`outDir`/`input`/`query`/`documents`/`topN`/`audio`/`language` shape → fix: move `model`/`timeoutMs`/`retries` to the label's " +
+      "`inputImages`/`outDir`/`input`/`query`/`documents`/`topN`/`audio`/`language`/`text`/`voice`/`format` shape → fix: move `model`/`timeoutMs`/`retries` to the label's " +
       'declaration; fix the argument shape.\n' +
-      "- `IMAGE_PATH_REFUSED` — an `inputImages` entry, a `transcribe()` `audio` file, or a `generateImage()`/`generateAudio()` `outDir` resolves outside the run/asset " +
+      "- `IMAGE_PATH_REFUSED` — an `inputImages` entry, a `transcribe()` `audio` file, or a `generateImage()`/`generateAudio()`/`generateSpeech()` `outDir` resolves outside the run/asset " +
       'workspace, or is not a plain regular file of an accepted type/size → fix: use a workspace-' +
       'relative path to a real file of an accepted type and size.\n' +
       "- `MODEL_TYPE_MISMATCH` — the declared model IS verifiable against a live catalog but is " +
       "catalogued the wrong way for the primitive (`decide()` needs `modelType:'decision'`; " +
       "`generateImage()` needs a model whose output modalities include `'image'`, e.g. a " +
       "`modelType:'chat'` image-and-text model, not only a dedicated `'image-gen'` one; " +
-      "`generateAudio()` needs output modalities including `'audio'`; `embed()` needs `'embeddings'`; `rerank()` needs `'rerank'`; `transcribe()` needs `'transcription'`; `agent()` refuses a model " +
+      "`generateAudio()` needs output modalities including `'audio'`; `embed()` needs `'embeddings'`; `rerank()` needs `'rerank'`; `transcribe()` needs `'transcription'`; `generateSpeech()` needs `'speech'`; `agent()` refuses a model " +
       "whose output modalities include `'audio'` or `'video'` — use `generateAudio()` for an " +
       'audio-output model) → fix: pick a model models_list reports with the right modelType/output ' +
       'modalities, or move the label to the primitive that matches its output.\n' +
@@ -1016,7 +1028,7 @@ function decideImageSectionBody(): string {
       'warning already has → fix: none required; double-check the id against models_list if unsure.\n' +
       '- `PRICE_UNKNOWN` — a USD budget is armed and the declared `decide()`/`generateImage()` model ' +
       'has no catalogued price → fix: arm a token budget instead, or pick a priced model. ' +
-      "`generateAudio()`/`embed()`/`rerank()`/`transcribe()` are never refused this way: each call is " +
+      "`generateAudio()`/`embed()`/`rerank()`/`transcribe()`/`generateSpeech()` are never refused this way: each call is " +
       "charged the provider's own reported cost; a call whose cost the provider did not report " +
       'counts in `unpricedCalls` (and `budgetEnforceable.usd` turns false), never as $0. A USD budget ' +
       'still stops new calls of either once the run has reached it.\n' +

@@ -5,8 +5,8 @@
 import type { PrimitiveKind, AudioFile, ImageFile } from '../types.js';
 import type { PrimitiveBlock, PrimitiveName } from './registry.js';
 import type { DirectDeps, FailedSpend } from '../direct-models/call.js';
-import { runAudio, runEmbed, runRerank, runTranscribe } from '../direct-models/call.js';
-import { validateAudioInput, validateEmbedInput, validateRerankInput, validateTranscribeInput } from '../direct-models/inputs.js';
+import { runAudio, runEmbed, runRerank, runTranscribe, runSpeech } from '../direct-models/call.js';
+import { validateAudioInput, validateEmbedInput, validateRerankInput, validateTranscribeInput, validateSpeechInput } from '../direct-models/inputs.js';
 import { writeAudio, readContainedFile, sniffInputAudio } from '../direct-models/image-files.js';
 
 /** What every provider call reports back, whatever it produced. */
@@ -115,9 +115,30 @@ export const TRANSCRIBE_PRIMITIVE: MediaPrimitiveImpl<TranscribeInput, Transcrib
   finish: async (outcome) => ({ text: outcome.text }),
 };
 
+type SpeechInput = ReturnType<typeof validateSpeechInput>;
+type SpeechOutcome = Awaited<ReturnType<typeof runSpeech>>;
+
+/** generateSpeech(label, { text, voice?, format?, instructions?, outDir? }) -> { files } — one
+ *  audio file of the text read aloud, typed by its own bytes. */
+export const SPEECH_PRIMITIVE: MediaPrimitiveImpl<SpeechInput, SpeechOutcome, { files: AudioFile[] }> = {
+  name: 'generateSpeech',
+  kind: 'speech',
+  block: 'speech',
+  validate: (label, raw) => validateSpeechInput(label, raw),
+  outDir: (input) => input.outDir,
+  keyInputs: (input) => ({ text: input.text, voice: input.voice ?? null, format: input.format, instructions: input.instructions ?? null, outDir: input.outDir }),
+  run: (input, s, deps) => runSpeech({ model: s.model, text: input.text, voice: input.voice, format: input.format, instructions: input.instructions, timeoutMs: s.timeoutMs, retries: s.retries, runSignal: s.runSignal, label: s.label }, deps),
+  finish: async (outcome, ctx) => {
+    const written = await writeAudio(ctx.root, ctx.absDir!, ctx.label, ctx.callSeq, outcome.audio);
+    return written === null ? null : { files: [written] };
+  },
+  files: (value) => value.files,
+};
+
 /** The primitives reached through the generic `{t:'primitive'}` IPC message, by script name. */
 export const GENERIC_PRIMITIVE_IMPLS: Readonly<Record<string, MediaPrimitiveImpl<any, any, any>>> = {
   embed: EMBED_PRIMITIVE,
   rerank: RERANK_PRIMITIVE,
   transcribe: TRANSCRIBE_PRIMITIVE,
+  generateSpeech: SPEECH_PRIMITIVE,
 };
