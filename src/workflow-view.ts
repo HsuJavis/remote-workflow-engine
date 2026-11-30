@@ -4,6 +4,7 @@
 // (mcp-facade.ts:220/232), so a delete-based fix would leak the second copy (v21's fragment-leak
 // defect verbatim). Pure: no I/O, no auth, no clock — the policy decision (who is the owner) is made
 // by the caller (DES-116, TASK-111) and handed in as `viewerIsOwner`.
+import { PRIMITIVE_BLOCKS, type PrimitiveBlock } from './primitives/registry.js';
 import type { ScriptCheckError } from './script-checks.js';
 import { LOCKED_KEYS, DEFAULT_CEILINGS, MAX_PRIMITIVE_RETRIES, effectiveAgentBounds, type Ceilings, type AgentParamSpec, type ParamSpec, type PrimitiveParamSpec } from './params/contract.js';
 // issue #93 item 3: the SAME pure predicate `RunManager.start()` admits/refuses a run with —
@@ -129,10 +130,7 @@ export interface WorkflowDescribeView {
     // declares the block (even as `{}`) — absent, never `{}`, on a contract that never wrote the
     // key (keeps every pre-v40 describe response byte-identical — EXPECTED_DESCRIBE_KEYS unchanged,
     // only `params`'s own inner shape grows).
-    decisions?: Record<string, DescribePrimitiveParams>;
-    images?: Record<string, DescribePrimitiveParams>;
-    audio?: Record<string, DescribePrimitiveParams>; // #169: generateAudio() labels, same rule
-  };
+  } & Partial<Record<PrimitiveBlock, Record<string, DescribePrimitiveParams>>>;
   lockedKeys: readonly string[]; // === LOCKED_KEYS from src/params/contract.ts — imported, never re-typed
   owner: string | null;
   reportProblem: string;
@@ -310,8 +308,7 @@ export function projectWorkflowDescribe(
   const attempts = ctx.attempts ?? DEFAULT_ATTEMPTS;
   const paramsRaw = full.params as {
     agents?: Record<string, AgentParamSpec>; args?: Record<string, ParamSpec>;
-    decisions?: Record<string, PrimitiveParamSpec>; images?: Record<string, PrimitiveParamSpec>; audio?: Record<string, PrimitiveParamSpec>;
-  } | undefined;
+  } & Partial<Record<PrimitiveBlock, Record<string, PrimitiveParamSpec>>> | undefined;
   const legacy = isLegacyParamsShape(full.params);
   // #98 item 6: an explicit `version` selector (`full.resolvedBy === 'version'`) is what
   // `run_start({version})` ALSO resolves regardless of publication state (REQ-097 "explicit
@@ -372,9 +369,7 @@ export function projectWorkflowDescribe(
     params: {
       agents: !legacy && paramsRaw?.agents ? projectAgentParams(paramsRaw.agents, ceilings, attempts) : {},
       args: (!legacy && paramsRaw?.args) || {},
-      ...(!legacy && paramsRaw?.decisions ? { decisions: projectPrimitiveParams(paramsRaw.decisions) } : {}),
-      ...(!legacy && paramsRaw?.images ? { images: projectPrimitiveParams(paramsRaw.images) } : {}),
-      ...(!legacy && paramsRaw?.audio ? { audio: projectPrimitiveParams(paramsRaw.audio) } : {}),
+      ...Object.fromEntries(PRIMITIVE_BLOCKS.flatMap((b) => (!legacy && paramsRaw?.[b] ? [[b, projectPrimitiveParams(paramsRaw[b]!)]] : []))),
     },
     lockedKeys: LOCKED_KEYS,
     owner: full.owner,

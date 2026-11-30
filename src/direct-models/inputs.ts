@@ -2,13 +2,14 @@
 // network. Every rejection throws `codedError` with the triggering error code's name embedded in
 // `.message` (matches the rest of the codebase's `codedError` convention, e.g. `audited-read.ts`),
 // so `toThrow(/CODE/)` at the call site works without a separate lookup.
+import type { PrimitiveName } from '../primitives/registry.js';
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { codedError } from '../errors.js';
 import type { CallKey, DecideAnswer, DecideQuestion, PrimitiveKind } from '../types.js';
 
 type JsonObject = Record<string, unknown>;
-type KindWord = 'decide' | 'generateImage' | 'generateAudio';
+type KindWord = PrimitiveName;
 
 export const MAX_DECIDE_QUESTIONS = 32;
 export const MAX_DECIDE_STATE_BYTES = 131_072;
@@ -179,7 +180,7 @@ export function canonicalJson(v: unknown): string {
  *  is normalized BEFORE hashing so equivalent outDir spellings produce the same key. */
 export function primitiveCallKey(kind: PrimitiveKind, label: string, model: string, inputs: unknown): CallKey {
   let toHash = inputs;
-  if ((kind === 'image' || kind === 'audio') && isPlainObject(inputs) && 'outDir' in inputs) {
+  if (isPlainObject(inputs) && 'outDir' in inputs) {
     const raw = inputs['outDir'];
     const normalized = typeof raw === 'string' || raw === undefined ? normalizeOutDir(raw) ?? null : raw;
     toHash = { ...inputs, outDir: normalized };

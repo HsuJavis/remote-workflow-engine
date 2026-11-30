@@ -2,6 +2,7 @@
 // input read, sniffed mime, outDir resolution, tmp+rename write, `verifyFiles`. Real fs throughout
 // (the host is a privileged deputy on an agent-written tree — containment/symlink-rejection must be
 // proven against a real filesystem, not a faked one).
+import type { PrimitiveName } from '../primitives/registry.js';
 import { open, lstat, mkdir, rename, readFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -14,7 +15,7 @@ export const DEFAULT_OUT_DIR = 'generated';
 
 type PathRefusedReason = 'escape' | 'not_regular' | 'too_large' | 'unsupported_type';
 
-function pathRefused(reason: PathRefusedReason, subject: string, kindWord: 'generateImage' | 'generateAudio' = 'generateImage'): never {
+function pathRefused(reason: PathRefusedReason, subject: string, kindWord: PrimitiveName = 'generateImage'): never {
   throw codedError('IMAGE_PATH_REFUSED', `IMAGE_PATH_REFUSED: ${kindWord}: ${subject} ${reason}`, { reason });
 }
 
@@ -83,7 +84,7 @@ export async function readContainedInput(root: string, rel: string, maxBytes: nu
  *  where `mkdir -p` would really land (`resolveLanding` follows every existing symlinked component,
  *  intermediate ones included) must be contained — refused before anything is created; THEN
  *  `mkdir -p`; THEN the realpath + containment re-check as defence in depth. */
-export async function resolveOutDir(root: string, outDir: string | undefined, kindWord: 'generateImage' | 'generateAudio' = 'generateImage'): Promise<string> {
+export async function resolveOutDir(root: string, outDir: string | undefined, kindWord: PrimitiveName = 'generateImage'): Promise<string> {
   const rel = outDir ?? DEFAULT_OUT_DIR;
   const abs = join(root, rel);
   if (!isPathContained(resolveLanding(abs), root)) pathRefused('escape', 'outDir', kindWord);

@@ -4,6 +4,8 @@
 // observable elsewhere (DES-003 signature). Owns one RunGuard + one SandboxHost per run so caps
 // and in-flight processes never leak across runs; suspend/stop actually abort in-flight agent()
 // calls (AbortSignal) and kill the sandbox child, not just flip the status flag.
+import { PRIMITIVE_BLOCKS, PRIMITIVE_NAMES, type PrimitiveName } from './primitives/registry.js';
+import { AUDIO_PRIMITIVE, type MediaPrimitiveImpl, type MediaRunOutcome } from './primitives/media.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdirSync, realpathSync } from 'node:fs';
@@ -259,7 +261,7 @@ function materializeRunArgs(contract: ParamContract, rawArgs: unknown): { args: 
  *  (REQ-229: an error message never contains the provider's response, and an uncoded throw is an
  *  engine bug whose message is not vetted against that rule). */
 function primitiveFailure(
-  kind: 'decide' | 'generateImage' | 'generateAudio',
+  kind: PrimitiveName,
   label: string,
   err: unknown,
   runAborted: boolean,
@@ -1298,9 +1300,10 @@ export class RunManager {
     // the declared defaults (`resolvePrimitiveParams`, override › default per key) — folded in
     // BEFORE `_refuseUnadmittableParams`/the price pin below, so `reachableModels` (which already
     // reads these two keys, TASK-267) sees the OVERRIDDEN model, same as every agent() label's.
-    if (contract.decisions) effectiveParams.decisions = resolvePrimitiveParams(contract.decisions, overridesResult.value.decisions);
-    if (contract.images) effectiveParams.images = resolvePrimitiveParams(contract.images, overridesResult.value.images);
-    if (contract.audio) effectiveParams.audio = resolvePrimitiveParams(contract.audio, overridesResult.value.audio); // #169
+    for (const block of PRIMITIVE_BLOCKS) {
+      const specs = contract[block];
+      if (specs) effectiveParams[block] = resolvePrimitiveParams(specs, overridesResult.value[block]);
+    }
     // v21 Gate 8 RE-REVIEW (review §R2 (b), R-G2 HIGH): validateUserOverrides only re-checks a
     // CALLER-SUPPLIED overrides.model; a registered defaults.model that was valid at registration
     // but has since fallen out of the configured alias table (a config change between restarts)
@@ -2697,9 +2700,10 @@ export class RunManager {
     // case — the CHILD's own declared `decisions`/`images`, never the parent's overrides (same
     // "nested workflow() is a black box" rule the agents/assets/tool-surface slices above already
     // follow; DES-277's delta keeps this call with no `overrides` argument).
-    if (childContract.decisions) childParams.decisions = resolvePrimitiveParams(childContract.decisions);
-    if (childContract.images) childParams.images = resolvePrimitiveParams(childContract.images);
-    if (childContract.audio) childParams.audio = resolvePrimitiveParams(childContract.audio); // #169
+    for (const block of PRIMITIVE_BLOCKS) {
+      const specs = childContract[block];
+      if (specs) childParams[block] = resolvePrimitiveParams(specs);
+    }
     // Nested-asset-scope fix: this frame's OWN per-label declared skills/mcp + workflow name
     // (REQ-113's nested half) — threaded down to `_handleAgentRequest` exactly like `childParams`
     // already is (`frameParams`), below. Before this, a nested dispatch built `AgentReq.assets`
@@ -3546,52 +3550,71 @@ export class RunManager {
     phase?: { title: string; index: number },
     frameParams?: RunParams,
   ): Promise<{ files: AudioFile[]; text: string }> {
+    return this._handleMediaPrimitive(runId, AUDIO_PRIMITIVE, msg.label, { prompt: msg.prompt, outDir: msg.outDir }, callSeq, framePath, phase, frameParams);
+  }
+
+  /** The shared handler for the OpenRouter-direct primitives built on `MediaPrimitiveImpl`
+   *  (generateAudio() and every primitive added after it). Order, and every failure surface:
+   *  declared spec -> input validation (refused) -> optional outDir resolve (refused) -> resume
+   *  replay (a cached value whose files no longer verify re-runs live and poisons every later
+   *  callSeq) -> key present (refused) -> budget (refused) -> provider call in a generateImage()
+   *  slot, each attempt priced and evented -> charge FIRST -> local finish (write files, or shape
+   *  the value; `write`/`no_output` failures keep the spend) -> journal -> ok event. */
+  private async _handleMediaPrimitive<I, O extends MediaRunOutcome, V>(
+    runId: string,
+    impl: MediaPrimitiveImpl<I, O, V>,
+    label: string,
+    rawInput: Record<string, unknown>,
+    callSeq: number,
+    framePath = '',
+    phase?: { title: string; index: number },
+    frameParams?: RunParams,
+  ): Promise<V> {
     const entry = this._runs.get(runId);
     if (!entry) throw new Error(`Unknown run: ${runId}`);
-    const label = msg.label;
+    const { name, kind, block } = impl;
     const baseParams = frameParams ?? entry.effectiveParams;
-    const spec = baseParams.audio?.[label];
-    if (!spec) throw codedError('PARAM_UNKNOWN', `PARAM_UNKNOWN: generateAudio('${label}') has no params.audio.${label} declaration at admission`, { label });
+    const spec = baseParams[block]?.[label];
+    if (!spec) throw codedError('PARAM_UNKNOWN', `PARAM_UNKNOWN: ${name}('${label}') has no params.${block}.${label} declaration at admission`, { label });
     const { model, timeoutMs, retries } = spec;
     const resolvedModel = parseModelRef(model);
-    if (!resolvedModel) throw codedError('PARAM_UNKNOWN', `PARAM_UNKNOWN: generateAudio('${label}') model '${model}' is not a valid <provider>/<model-id> ref`, { label, model });
-    let prompt: string;
-    let outDirRaw: string | undefined;
+    if (!resolvedModel) throw codedError('PARAM_UNKNOWN', `PARAM_UNKNOWN: ${name}('${label}') model '${model}' is not a valid <provider>/<model-id> ref`, { label, model });
+    let input: I;
     try {
-      const validated = validateAudioInput(label, { prompt: msg.prompt, outDir: msg.outDir });
-      prompt = validated.prompt;
-      outDirRaw = validated.outDir;
+      input = impl.validate(label, rawInput);
     } catch (err) {
       this._recordPrimitiveRefusal(entry, framePath, callSeq, err);
-      this._emitPrimitiveCall({ runId, callSeq, primitive: 'audio', label, model, attempt: 0, outcome: 'refused', errorCode: (err as { code?: string }).code ?? 'PRIMITIVE_INPUT_INVALID' });
+      this._emitPrimitiveCall({ runId, callSeq, primitive: kind, label, model, attempt: 0, outcome: 'refused', errorCode: (err as { code?: string }).code ?? 'PRIMITIVE_INPUT_INVALID' });
       throw err;
     }
     const root = entry.workspace;
-    let absDir: string;
-    let absDirReal: string;
-    try {
-      absDir = await resolveOutDir(root, outDirRaw, 'generateAudio');
-      absDirReal = realpathSync(absDir);
-    } catch (err) {
-      this._recordPrimitiveRefusal(entry, framePath, callSeq, err);
-      this._emitPrimitiveCall({ runId, callSeq, primitive: 'audio', label, model, attempt: 0, outcome: 'refused', errorCode: (err as { code?: string }).code ?? 'IMAGE_PATH_REFUSED' });
-      throw err;
+    const outDirRaw = impl.outDir?.(input);
+    let absDir: string | undefined;
+    let absDirReal: string | undefined;
+    if (impl.outDir !== undefined) {
+      try {
+        absDir = await resolveOutDir(root, outDirRaw, name);
+        absDirReal = realpathSync(absDir);
+      } catch (err) {
+        this._recordPrimitiveRefusal(entry, framePath, callSeq, err);
+        this._emitPrimitiveCall({ runId, callSeq, primitive: kind, label, model, attempt: 0, outcome: 'refused', errorCode: (err as { code?: string }).code ?? 'IMAGE_PATH_REFUSED' });
+        throw err;
+      }
     }
-    // resume replay — a hit whose file no longer verifies re-runs live and poisons every later
-    // callSeq (same rule as generateImage()).
-    const key = primitiveCallKey('audio', label, model, { prompt, outDir: outDirRaw });
+    const key = primitiveCallKey(kind, label, model, impl.keyInputs(input));
     if (entry.cachePlan) {
       const cached = entry.cachePlan.replay(callSeq, key);
       if (cached !== MISS) {
-        const v = cached as { files: AudioFile[]; text: string };
-        if (await verifyFiles(root, v.files)) return v;
+        const v = cached as V;
+        const files = impl.files?.(v);
+        if (files === undefined || (await verifyFiles(root, files))) return v;
         entry.cachePlan.invalidate();
       }
     }
     if (this._directDeps.resolveKey() === undefined) {
-      const err = codedError('OPENROUTER_AUTH_MISSING', 'OPENROUTER_AUTH_MISSING: no OpenRouter API key is configured on this engine — set RWE_SECRET_OPENROUTER_API_KEY (preferred) or OPENROUTER_API_KEY before dispatching decide()/generateImage()/generateAudio()', { label });
+      const err = codedError('OPENROUTER_AUTH_MISSING', `OPENROUTER_AUTH_MISSING: no OpenRouter API key is configured on this engine — set RWE_SECRET_OPENROUTER_API_KEY (preferred) or OPENROUTER_API_KEY before dispatching ${PRIMITIVE_NAMES.map((n) => `${n}()`).join('/')}`, { label });
       this._recordPrimitiveRefusal(entry, framePath, callSeq, err);
-      this._emitPrimitiveCall({ runId, callSeq, primitive: 'audio', label, model, attempt: 0, outcome: 'refused', errorCode: 'OPENROUTER_AUTH_MISSING' });
+      this._emitPrimitiveCall({ runId, callSeq, primitive: kind, label, model, attempt: 0, outcome: 'refused', errorCode: 'OPENROUTER_AUTH_MISSING' });
       throw err;
     }
     const agentId = entry.guard.nextAgentId();
@@ -3604,7 +3627,7 @@ export class RunManager {
     } catch (err) {
       if (entry.spawner instanceof AgentExecutor) await entry.spawner.markRefused(runId, agentId, 'BUDGET_EXCEEDED', this._clock.isoNow());
       this._recordPrimitiveRefusal(entry, framePath, callSeq, err);
-      this._emitPrimitiveCall({ runId, agentId, callSeq, primitive: 'audio', label, model, attempt: 0, outcome: 'refused', errorCode: 'BUDGET_EXCEEDED' });
+      this._emitPrimitiveCall({ runId, agentId, callSeq, primitive: kind, label, model, attempt: 0, outcome: 'refused', errorCode: 'BUDGET_EXCEEDED' });
       throw err;
     }
     const startedAt = this._clock.isoNow();
@@ -3612,22 +3635,23 @@ export class RunManager {
     let attempt = 0;
     let providerMsTotal = 0;
     let backoffMsTotal = 0;
-    let outcome: Awaited<ReturnType<typeof runAudio>>;
+    let outcome: O;
     try {
       outcome = await this._imageSemaphore.withSlot(async () => {
         entry.guard.assertBudget();
         if (entry.spawner instanceof AgentExecutor) entry.spawner.markRunning(agentId, startedAt);
-        return runAudio(
-          { model: resolvedModel.model, prompt, timeoutMs, retries, runSignal: entry.abortController.signal, label },
+        return impl.run(
+          input,
+          { model: resolvedModel.model, timeoutMs, retries, runSignal: entry.abortController.signal, label },
           {
             ...this._directDeps,
             onAttempt: (o) => {
               attempt = o.attempt;
               providerMsTotal += o.providerMs;
               backoffMsTotal += o.backoffMs ?? 0;
-              const attemptPrice = pricePrimitiveCall({ wireCostUSD: o.wireCostUSD, tokens: o.tokens, entry: pinEntry, kind: 'audio' });
+              const attemptPrice = pricePrimitiveCall({ wireCostUSD: o.wireCostUSD, tokens: o.tokens, entry: pinEntry, kind });
               this._emitPrimitiveCall({
-                runId, agentId, callSeq, primitive: 'audio', label, model, attempt: o.attempt, outcome: o.outcome,
+                runId, agentId, callSeq, primitive: kind, label, model, attempt: o.attempt, outcome: o.outcome,
                 ...(o.reason !== undefined ? { reason: o.reason } : {}), ...(o.status !== undefined ? { status: o.status } : {}),
                 providerMs: o.providerMs, ...(o.backoffMs !== undefined ? { backoffMs: o.backoffMs } : {}),
                 costUSD: 'absent' in attemptPrice ? null : attemptPrice.costUSD, costSource: 'absent' in attemptPrice ? 'absent' : attemptPrice.source,
@@ -3641,19 +3665,19 @@ export class RunManager {
       if ((err as { code?: string }).code === 'BUDGET_EXCEEDED') {
         if (entry.spawner instanceof AgentExecutor) await entry.spawner.markRefused(runId, agentId, 'BUDGET_EXCEEDED', this._clock.isoNow());
         this._recordPrimitiveRefusal(entry, framePath, callSeq, err);
-        this._emitPrimitiveCall({ runId, agentId, callSeq, primitive: 'audio', label, model, attempt: 0, outcome: 'refused', errorCode: 'BUDGET_EXCEEDED' });
+        this._emitPrimitiveCall({ runId, agentId, callSeq, primitive: kind, label, model, attempt: 0, outcome: 'refused', errorCode: 'BUDGET_EXCEEDED' });
         throw err;
       }
       const endedAt = this._clock.isoNow();
       const detail = (err as { detail?: { reason?: AttemptReason; attempts?: number; spends?: FailedSpend[] } }).detail;
-      const primFailure = primitiveFailure('generateAudio', label, err, entry.abortController.signal.aborted);
-      const charged = this._priceAndChargePrimitive(entry, detail?.spends, pinEntry, 'audio');
+      const primFailure = primitiveFailure(name, label, err, entry.abortController.signal.aborted);
+      const charged = this._priceAndChargePrimitive(entry, detail?.spends, pinEntry, kind);
       if (entry.spawner instanceof AgentExecutor) {
-        await entry.spawner.recordPrimitive(runId, { agentId, kind: 'audio', label, model: resolvedModel.model, phase, frame: framePath, tokens: charged.tokens, costUSD: charged.costUSD, unpriced: charged.unpriced, state: 'failed', failReason: primFailure.reason, detail: primFailure.detail, startedAt, endedAt });
+        await entry.spawner.recordPrimitive(runId, { agentId, kind, label, model: resolvedModel.model, phase, frame: framePath, tokens: charged.tokens, costUSD: charged.costUSD, unpriced: charged.unpriced, state: 'failed', failReason: primFailure.reason, detail: primFailure.detail, startedAt, endedAt });
       }
       this._recordPrimitiveRefusal(entry, framePath, callSeq, err);
       this._emitPrimitiveCall({
-        runId, agentId, callSeq, primitive: 'audio', label, model, attempt: detail?.attempts ?? attempt, outcome: 'failed',
+        runId, agentId, callSeq, primitive: kind, label, model, attempt: detail?.attempts ?? attempt, outcome: 'failed',
         ...(detail?.reason !== undefined ? { reason: detail.reason } : {}), errorCode: 'PRIMITIVE_FAILED',
         engineMs: Math.max(0, this._directDeps.now() - t0 - providerMsTotal - backoffMsTotal), costUSD: charged.costUSD, costSource: charged.costSource,
       });
@@ -3661,47 +3685,47 @@ export class RunManager {
     }
     // the provider has billed — price every dispatched attempt and charge FIRST, before any
     // fallible local step, so nothing below can lose the spend.
-    const priced = this._priceAndChargePrimitive(entry, outcome.spends, pinEntry, 'audio');
+    const priced = this._priceAndChargePrimitive(entry, outcome.spends, pinEntry, kind);
     const failAfterCall = async (reason: 'write' | 'no_output'): Promise<never> => {
       const endedAt = this._clock.isoNow();
       const engineMs = Math.max(0, this._directDeps.now() - t0 - outcome.providerMsTotal - outcome.backoffMsTotal);
-      const failErr = primitiveFailedError('generateAudio', label, reason, outcome.attempts, undefined, false, outcome.spends);
+      const failErr = primitiveFailedError(name, label, reason, outcome.attempts, undefined, false, outcome.spends);
       if (entry.spawner instanceof AgentExecutor) {
-        await entry.spawner.recordPrimitive(runId, { agentId, kind: 'audio', label, model: resolvedModel.model, phase, frame: framePath, tokens: priced.tokens, costUSD: priced.costUSD, unpriced: priced.unpriced, state: 'failed', failReason: reason, detail: failErr.message, startedAt, endedAt });
+        await entry.spawner.recordPrimitive(runId, { agentId, kind, label, model: resolvedModel.model, phase, frame: framePath, tokens: priced.tokens, costUSD: priced.costUSD, unpriced: priced.unpriced, state: 'failed', failReason: reason, detail: failErr.message, startedAt, endedAt });
       }
       this._recordPrimitiveRefusal(entry, framePath, callSeq, failErr);
       this._emitPrimitiveCall({
-        runId, agentId, callSeq, primitive: 'audio', label, model, attempt: outcome.attempts, outcome: 'failed', reason, errorCode: 'PRIMITIVE_FAILED',
+        runId, agentId, callSeq, primitive: kind, label, model, attempt: outcome.attempts, outcome: 'failed', reason, errorCode: 'PRIMITIVE_FAILED',
         engineMs, costUSD: priced.costUSD, costSource: priced.costSource,
       });
       throw failErr;
     };
     // the dir must still realpath to what was checked before the provider call; any fs failure
     // surfaces a CONSTRUCTED PRIMITIVE_FAILED{write} — never the fs error's text/path.
-    let written: AudioFile | null;
+    let value: V | null;
     try {
-      if (realpathSync(absDir) !== absDirReal) throw new Error('outDir moved since it was checked');
-      written = await writeAudio(root, absDir, label, callSeq, outcome.audio);
+      if (absDir !== undefined && realpathSync(absDir) !== absDirReal) throw new Error('outDir moved since it was checked');
+      value = await impl.finish(outcome, { root, absDir, label, callSeq });
     } catch {
       return failAfterCall('write');
     }
-    if (written === null) return failAfterCall('no_output');
+    if (value === null) return failAfterCall('no_output');
     const endedAt = this._clock.isoNow();
     const engineMs = Math.max(0, this._directDeps.now() - t0 - outcome.providerMsTotal - outcome.backoffMsTotal); // R-30: clamp at 0
     if (entry.spawner instanceof AgentExecutor) {
-      await entry.spawner.recordPrimitive(runId, { agentId, kind: 'audio', label, model: resolvedModel.model, phase, frame: framePath, tokens: priced.tokens, costUSD: priced.costUSD, unpriced: priced.unpriced, state: 'done', startedAt, endedAt });
+      await entry.spawner.recordPrimitive(runId, { agentId, kind, label, model: resolvedModel.model, phase, frame: framePath, tokens: priced.tokens, costUSD: priced.costUSD, unpriced: priced.unpriced, state: 'done', startedAt, endedAt });
     }
-    const value = { files: [written], text: outcome.text };
     const journalEntry: JournalEntry = { callSeq, key, value, ts: endedAt, scriptVersion: `v${entry.scriptVersion}`, aborted: false };
     entry.journal.push(journalEntry);
     const journalToStore = this._secretValueProvider ? (redact(journalEntry, this._secretValueProvider.entries()) as JournalEntry) : journalEntry;
     await this._store.appendJournal(runId, journalToStore);
-    // the model's own text output rides the return value/journal only — never this event (it is
-    // provider body).
+    // the model's own output rides the return value/journal only — never this event (it is
+    // provider body); only file metadata is evented.
+    const files = impl.files?.(value);
     this._emitPrimitiveCall({
-      runId, agentId, callSeq, primitive: 'audio', label, model, attempt: outcome.attempts, outcome: 'ok', engineMs,
+      runId, agentId, callSeq, primitive: kind, label, model, attempt: outcome.attempts, outcome: 'ok', engineMs,
       costUSD: priced.costUSD, costSource: priced.costSource, tokens: priced.tokens,
-      files: value.files,
+      ...(files !== undefined ? { files } : {}),
     });
     return value;
   }
