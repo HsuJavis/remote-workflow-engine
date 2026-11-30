@@ -32,7 +32,7 @@ export type PrimitiveTypeCheck = 'decision' | 'image' | 'audio' | 'embedding' | 
 export const PRIMITIVES = [
   { name: 'decide', kind: 'decide', block: 'decisions', codePrefix: 'DECISION', dataKeys: ['state', 'questions'], typeCheck: 'decision', wireCostOnly: false },
   { name: 'generateImage', kind: 'image', block: 'images', codePrefix: 'IMAGE', dataKeys: ['prompt', 'inputImages', 'outDir'], typeCheck: 'image', wireCostOnly: false },
-  { name: 'generateAudio', kind: 'audio', block: 'audio', codePrefix: 'AUDIO', dataKeys: ['prompt', 'outDir'], typeCheck: 'audio', wireCostOnly: true },
+  { name: 'generateAudio', kind: 'audio', block: 'audio', codePrefix: 'AUDIO', dataKeys: ['prompt', 'voice', 'inputAudio', 'outDir'], typeCheck: 'audio', wireCostOnly: true },
   { name: 'embed', kind: 'embed', block: 'embeddings', codePrefix: 'EMBEDDING', dataKeys: ['input'], typeCheck: 'embedding', wireCostOnly: true },
   { name: 'rerank', kind: 'rerank', block: 'rerank', codePrefix: 'RERANK', dataKeys: ['query', 'documents', 'topN'], typeCheck: 'rerank', wireCostOnly: true },
   { name: 'transcribe', kind: 'transcribe', block: 'transcriptions', codePrefix: 'TRANSCRIPTION', dataKeys: ['audio', 'language', 'prompt'], typeCheck: 'transcription', wireCostOnly: true },

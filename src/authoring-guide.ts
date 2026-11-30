@@ -942,11 +942,16 @@ function decideImageSectionBody(): string {
       "(≤ 4) and `files[].path` are workspace-relative paths; `outDir` defaults to `'generated'`. A " +
       "changed or missing image file on resume regenerates that call and every later one (same " +
       'resume semantics as a changed input anywhere else in this engine).\n' +
-      "- `await generateAudio(label, { prompt, outDir? })` → `{ files, text }` — `prompt` (≤ 16384 " +
+      "- `await generateAudio(label, { prompt, voice?, inputAudio?, outDir? })` → `{ files, text }` — `prompt` (≤ 16384 " +
       'bytes) is everything the model hears, lyrics included; `files` is exactly one ' +
       "`{ path, mimeType, bytes, sha256 }` (an `.mp3`/`.wav`/`.ogg`/`.flac`, typed by its own bytes) " +
       "under `outDir` (default `'generated'`); `text` is the model's own text output (e.g. the lyrics " +
-      "it sang, or `<instrumental>`). Same resume rule as `generateImage()`. A model whose output " +
+      "it sang, or `<instrumental>`). For an audio-chat model (e.g. `openrouter/openai/gpt-audio-mini`) " +
+      "set `voice` (the model's voice name, e.g. `'alloy'`): it answers `prompt` aloud, the file is a " +
+      "24 kHz mono `.wav`, and `text` is what it said. `inputAudio` is an optional workspace-relative " +
+      "audio file (mp3/wav/ogg/flac/m4a/webm, ≤ 25 MB) the model hears together with `prompt` — " +
+      "for speech-to-speech, pass a recording and a `voice`. Same resume rule as `generateImage()` " +
+      "(a changed `inputAudio` file re-runs the call). A model whose output " +
       "modalities include `'audio'` must be called through `generateAudio()` — declaring it for " +
       '`agent()` is refused `MODEL_TYPE_MISMATCH` at registration, because `agent()` returns text ' +
       'only and the audio would be lost.\n' +
@@ -1007,11 +1012,11 @@ function decideImageSectionBody(): string {
       '`gateway:"sdk"` or `gateway:"pi"`) → fix: use an `openrouter/<model-id>` ref.\n' +
       "- `PRIMITIVE_INPUT_INVALID` — AT DISPATCH: the call's own options object carries an " +
       "unrecognized key (`decide()` accepts only `state`/`questions`; `generateImage()` only " +
-      "`prompt`/`inputImages`/`outDir`; `generateAudio()` only `prompt`/`outDir`; `embed()` only `input`; `rerank()` only `query`/`documents`/`topN`; `transcribe()` only `audio`/`language`/`prompt`; `generateSpeech()` only `text`/`voice`/`format`/`instructions`/`outDir` — a literal `model`/`timeoutMs`/`retries` there is this " +
+      "`prompt`/`inputImages`/`outDir`; `generateAudio()` only `prompt`/`voice`/`inputAudio`/`outDir`; `embed()` only `input`; `rerank()` only `query`/`documents`/`topN`; `transcribe()` only `audio`/`language`/`prompt`; `generateSpeech()` only `text`/`voice`/`format`/`instructions`/`outDir` — a literal `model`/`timeoutMs`/`retries` there is this " +
       "error, not a registration-time one) or a malformed `state`/`questions`/`prompt`/" +
       "`inputImages`/`outDir`/`input`/`query`/`documents`/`topN`/`audio`/`language`/`text`/`voice`/`format` shape → fix: move `model`/`timeoutMs`/`retries` to the label's " +
       'declaration; fix the argument shape.\n' +
-      "- `IMAGE_PATH_REFUSED` — an `inputImages` entry, a `transcribe()` `audio` file, or a `generateImage()`/`generateAudio()`/`generateSpeech()` `outDir` resolves outside the run/asset " +
+      "- `IMAGE_PATH_REFUSED` — an `inputImages` entry, a `transcribe()` `audio` or `generateAudio()` `inputAudio` file, or a `generateImage()`/`generateAudio()`/`generateSpeech()` `outDir` resolves outside the run/asset " +
       'workspace, or is not a plain regular file of an accepted type/size → fix: use a workspace-' +
       'relative path to a real file of an accepted type and size.\n' +
       "- `MODEL_TYPE_MISMATCH` — the declared model IS verifiable against a live catalog but is " +

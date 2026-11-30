@@ -10,7 +10,7 @@ export type ChildMsg =
   | { t: 'decide';   runId: string; callSeq: number; label: string; state: unknown; questions: unknown }
   | { t: 'image';    runId: string; callSeq: number; label: string; prompt: unknown; inputImages?: unknown; outDir?: unknown }
   // #169: generateAudio() — same reply path as 'image'.
-  | { t: 'audio';    runId: string; callSeq: number; label: string; prompt: unknown; outDir?: unknown }
+  | { t: 'audio';    runId: string; callSeq: number; label: string; prompt: unknown; outDir?: unknown; voice?: unknown; inputAudio?: unknown }
   // every later primitive (sandbox GENERIC_PRIMITIVES): one message, the options object passed whole
   // and checked by the primitive's own closed-key validation on the parent side.
   | { t: 'primitive'; runId: string; callSeq: number; name: string; label: string; opts: unknown }

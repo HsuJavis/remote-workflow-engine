@@ -595,17 +595,21 @@ export function parseAudioSse(text: string):
   if (payloads === null) return { ok: false };
   const pieces: string[] = [];
   let out = '';
+  let transcript = '';
   let usage: Record<string, unknown> | undefined;
   for (const p of payloads) {
     if (p === null || typeof p !== 'object' || Array.isArray(p)) return { ok: false };
     const obj = p as { error?: unknown; usage?: unknown; choices?: unknown };
     if (obj.error !== undefined) return { ok: false };
     if (obj.usage !== null && typeof obj.usage === 'object' && !Array.isArray(obj.usage)) usage = obj.usage as Record<string, unknown>;
-    const choice = Array.isArray(obj.choices) ? (obj.choices[0] as { delta?: { content?: unknown; audio?: { data?: unknown } } } | undefined) : undefined;
+    const choice = Array.isArray(obj.choices) ? (obj.choices[0] as { delta?: { content?: unknown; audio?: { data?: unknown; transcript?: unknown } } } | undefined) : undefined;
     const delta = choice?.delta;
     if (typeof delta?.content === 'string') out += delta.content;
+    if (typeof delta?.audio?.transcript === 'string') transcript += delta.audio.transcript;
     if (typeof delta?.audio?.data === 'string' && delta.audio.data.length > 0) pieces.push(delta.audio.data);
   }
+  // an audio-chat model speaks its answer: its words arrive as the audio's transcript, not content
+  if (out === '') out = transcript;
   // Pieces that are each whole base64 quanta (length % 4 === 0, padding included) decode
   // independently; otherwise the stream split one encoding mid-quantum, so join first.
   const audio = pieces.every((x) => x.length % 4 === 0)
@@ -633,6 +637,10 @@ export async function runAudio(
   req: {
     model: string;
     prompt: string;
+    /** Set: an OpenAI-style audio chat — `audio:{voice, format:'pcm16'}`, answered as raw PCM16. */
+    voice?: string;
+    /** An audio input file, sent with the prompt as an `input_audio` part. */
+    inputAudio?: { data: Buffer; format: string };
     timeoutMs: number;
     retries: number;
     runSignal: AbortSignal;
@@ -640,10 +648,14 @@ export async function runAudio(
   },
   deps: DirectDeps,
 ): Promise<{ audio: Buffer; text: string; attempts: number; providerMsTotal: number; backoffMsTotal: number; spends: FailedSpend[] }> {
+  const content = req.inputAudio === undefined
+    ? req.prompt
+    : [{ type: 'text', text: req.prompt }, { type: 'input_audio', input_audio: { data: req.inputAudio.data.toString('base64'), format: req.inputAudio.format } }];
   const body = JSON.stringify({
     model: req.model,
     modalities: ['audio', 'text'],
-    messages: [{ role: 'user', content: req.prompt }],
+    ...(req.voice !== undefined ? { audio: { voice: req.voice, format: 'pcm16' } } : {}),
+    messages: [{ role: 'user', content }],
     stream: true,
     usage: { include: true },
   });

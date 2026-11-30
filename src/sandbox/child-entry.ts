@@ -292,8 +292,8 @@ async function main(msg: StartMsg): Promise<void> {
     async generateAudio(label: string, opts?: unknown): Promise<unknown> {
       const callSeq = nextCallSeq++;
       const result = new Promise<unknown>((resolve, reject) => pendingAgent.set(callSeq, { resolve, reject }));
-      const o = (opts ?? {}) as { prompt?: unknown; outDir?: unknown };
-      const sent = trySend({ t: 'audio', runId: msg.runId, callSeq, label, prompt: o.prompt, outDir: o.outDir });
+      const o = (opts ?? {}) as { prompt?: unknown; outDir?: unknown; voice?: unknown; inputAudio?: unknown };
+      const sent = trySend({ t: 'audio', runId: msg.runId, callSeq, label, prompt: o.prompt, outDir: o.outDir, voice: o.voice, inputAudio: o.inputAudio });
       if (sent !== true) {
         pendingAgent.delete(callSeq);
         throw Object.assign(new Error(sent.message), { name: sent.code, code: sent.code });

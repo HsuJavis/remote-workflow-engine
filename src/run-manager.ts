@@ -3549,13 +3549,17 @@ export class RunManager {
    *  known audio type are a `no_output` failure (spend kept). Shares the generateImage() slots. */
   private async _handleAudioRequest(
     runId: string,
-    msg: { callSeq: number; label: string; prompt: unknown; outDir?: unknown },
+    msg: { callSeq: number; label: string; prompt: unknown; outDir?: unknown; voice?: unknown; inputAudio?: unknown },
     callSeq: number,
     framePath = '',
     phase?: { title: string; index: number },
     frameParams?: RunParams,
   ): Promise<{ files: AudioFile[]; text: string }> {
-    return this._handleMediaPrimitive(runId, AUDIO_PRIMITIVE, msg.label, { prompt: msg.prompt, outDir: msg.outDir }, callSeq, framePath, phase, frameParams);
+    // only the keys the script actually wrote — an absent key must stay absent (closed-key check)
+    const raw: Record<string, unknown> = { prompt: msg.prompt, outDir: msg.outDir };
+    if (msg.voice !== undefined) raw['voice'] = msg.voice;
+    if (msg.inputAudio !== undefined) raw['inputAudio'] = msg.inputAudio;
+    return this._handleMediaPrimitive(runId, AUDIO_PRIMITIVE, msg.label, raw, callSeq, framePath, phase, frameParams);
   }
 
   /** A `{t:'primitive'}` call: the named primitive's implementation through the shared handler. */
@@ -3733,7 +3737,7 @@ export class RunManager {
     let value: V | null;
     try {
       if (absDir !== undefined && realpathSync(absDir) !== absDirReal) throw new Error('outDir moved since it was checked');
-      value = await impl.finish(outcome, { root, absDir, label, callSeq });
+      value = await impl.finish(outcome, { root, absDir, label, callSeq }, input);
     } catch {
       return failAfterCall('write');
     }

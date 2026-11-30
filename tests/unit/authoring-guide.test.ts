@@ -1149,7 +1149,7 @@ describe('#169: generateAudio served text', () => {
   const text = buildAuthoringGuide(CEILINGS);
 
   it('documents the signature, return shape and meta.params.audio.<label>', () => {
-    expect(text).toContain('`await generateAudio(label, { prompt, outDir? })` → `{ files, text }`');
+    expect(text).toContain('`await generateAudio(label, { prompt, voice?, inputAudio?, outDir? })` → `{ files, text }`');
     expect(text).toMatch(/meta\.params\.audio\.<label>/);
     expect(text).toContain('openrouter/google/lyria-3-clip-preview');
     expect(text).toMatch(/AUDIO_UNDECLARED/);

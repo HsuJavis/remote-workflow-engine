@@ -147,6 +147,26 @@ export async function writeImages(root: string, absDir: string, label: string, c
 /** #169: generateAudio()'s write — the ONE output file as `${label}-${callSeq}-0.<ext>`, same
  *  atomic tmp+rename as `writeImages`; bytes that sniff to no known audio type -> `null`, nothing
  *  written (the caller turns that into a `no_output` failure). */
+/** Raw 16-bit little-endian mono PCM (what an OpenAI-style audio chat streams as `pcm16`) wrapped in
+ *  a WAV header, so the written file is playable and sniffs as audio/wav. */
+export function pcm16ToWav(pcm: Buffer, sampleRate = 24_000): Buffer {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16); // PCM fmt chunk size
+  header.writeUInt16LE(1, 20); // PCM
+  header.writeUInt16LE(1, 22); // mono
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28); // byte rate
+  header.writeUInt16LE(2, 32); // block align
+  header.writeUInt16LE(16, 34); // bits per sample
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
 export async function writeAudio(root: string, absDir: string, label: string, callSeq: number, data: Buffer): Promise<AudioFile | null> {
   const mimeType = sniffAudioMime(data);
   if (!mimeType) return null;

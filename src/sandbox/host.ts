@@ -82,7 +82,7 @@ export type ImageRequestHandler = (msg: { runId: string; callSeq: number; label:
 // A `{t:'primitive', ...}` child message — every primitive after generateAudio().
 export type PrimitiveRequestHandler = (msg: { runId: string; callSeq: number; name: string; label: string; opts: unknown }, phase?: { title: string; index: number }) => Promise<unknown> | unknown;
 // #169: generateAudio()'s `{t:'audio', ...}` child message — same shape rules as the image one.
-export type AudioRequestHandler = (msg: { runId: string; callSeq: number; label: string; prompt: unknown; outDir?: unknown }, phase?: { title: string; index: number }) => Promise<unknown> | unknown;
+export type AudioRequestHandler = (msg: { runId: string; callSeq: number; label: string; prompt: unknown; outDir?: unknown; voice?: unknown; inputAudio?: unknown }, phase?: { title: string; index: number }) => Promise<unknown> | unknown;
 
 /** C-2 (review finding): carry the underlying error's OWN code across the sandbox IPC boundary
  *  instead of flattening every agent()/workflow() failure to one of two generic codes — so a caller

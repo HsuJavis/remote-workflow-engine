@@ -7,7 +7,7 @@ import type { PrimitiveBlock, PrimitiveName } from './registry.js';
 import type { DirectDeps, FailedSpend } from '../direct-models/call.js';
 import { runAudio, runEmbed, runRerank, runTranscribe, runSpeech } from '../direct-models/call.js';
 import { validateAudioInput, validateEmbedInput, validateRerankInput, validateTranscribeInput, validateSpeechInput } from '../direct-models/inputs.js';
-import { writeAudio, readContainedFile, sniffInputAudio } from '../direct-models/image-files.js';
+import { writeAudio, readContainedFile, sniffInputAudio, sniffAudioMime, pcm16ToWav } from '../direct-models/image-files.js';
 
 /** What every provider call reports back, whatever it produced. */
 export interface MediaRunOutcome {
@@ -43,12 +43,12 @@ export interface MediaPrimitiveImpl<I, O extends MediaRunOutcome, V> {
   run(input: I, settings: MediaCallSettings, deps: DirectDeps): Promise<O>;
   /** Turns a successful call into the script-visible value; `null` = the provider returned nothing
    *  usable (a `no_output` failure). A throw is a `write` failure. `absDir` is set iff `outDir` is. */
-  finish(outcome: O, ctx: { root: string; absDir: string | undefined; label: string; callSeq: number }): Promise<V | null>;
+  finish(outcome: O, ctx: { root: string; absDir: string | undefined; label: string; callSeq: number }, input: I): Promise<V | null>;
   /** The files a value carries — verified on resume replay and listed on the ok event. */
   files?(value: V): ImageFile[] | AudioFile[];
 }
 
-type AudioInput = { prompt: string; outDir: string | undefined };
+type AudioInput = { prompt: string; outDir: string | undefined; voice?: string; inputAudio?: string; loaded?: { data: Buffer; format: string; sha256: string } };
 type AudioOutcome = Awaited<ReturnType<typeof runAudio>>;
 
 export const AUDIO_PRIMITIVE: MediaPrimitiveImpl<AudioInput, AudioOutcome, { files: AudioFile[]; text: string }> = {
@@ -57,10 +57,27 @@ export const AUDIO_PRIMITIVE: MediaPrimitiveImpl<AudioInput, AudioOutcome, { fil
   block: 'audio',
   validate: (label, raw) => validateAudioInput(label, raw),
   outDir: (input) => input.outDir,
-  keyInputs: (input) => ({ prompt: input.prompt, outDir: input.outDir }),
-  run: (input, s, deps) => runAudio({ model: s.model, prompt: input.prompt, timeoutMs: s.timeoutMs, retries: s.retries, runSignal: s.runSignal, label: s.label }, deps),
-  finish: async (outcome, ctx) => {
-    const written = await writeAudio(ctx.root, ctx.absDir!, ctx.label, ctx.callSeq, outcome.audio);
+  load: async (input, ctx) => {
+    if (input.inputAudio === undefined) return input;
+    const read = await readContainedFile(ctx.root, input.inputAudio, MAX_TRANSCRIBE_AUDIO_BYTES, sniffInputAudio, `inputAudio ${input.inputAudio}`, 'generateAudio');
+    return { ...input, loaded: { data: read.data, format: read.mimeType, sha256: read.sha256 } };
+  },
+  // a plain prompt keeps exactly its old key; voice / an input file (by content) only when given
+  keyInputs: (input) => ({
+    prompt: input.prompt,
+    outDir: input.outDir,
+    ...(input.voice !== undefined ? { voice: input.voice } : {}),
+    ...(input.loaded !== undefined ? { inputAudio: input.loaded.sha256 } : {}),
+  }),
+  run: (input, s, deps) => runAudio({
+    model: s.model, prompt: input.prompt, timeoutMs: s.timeoutMs, retries: s.retries, runSignal: s.runSignal, label: s.label,
+    ...(input.voice !== undefined ? { voice: input.voice } : {}),
+    ...(input.loaded !== undefined ? { inputAudio: { data: input.loaded.data, format: input.loaded.format } } : {}),
+  }, deps),
+  finish: async (outcome, ctx, input) => {
+    // an audio chat (voice set) streams raw PCM16, which has no header of its own
+    const bytes = input.voice !== undefined && outcome.audio.length > 0 && sniffAudioMime(outcome.audio) === null ? pcm16ToWav(outcome.audio) : outcome.audio;
+    const written = await writeAudio(ctx.root, ctx.absDir!, ctx.label, ctx.callSeq, bytes);
     return written === null ? null : { files: [written], text: outcome.text };
   },
   files: (value) => value.files,
