@@ -374,12 +374,12 @@ A trigger bound through `triggers:[id]` is PINNED to the HIGHEST-numbered versio
 - `VIDEO_UNDECLARED` — a script generateVideo() label has no params.videos.<label> declaration
 - `VIDEO_DECLARED_NOT_IN_SCRIPT` — params.videos declares a label no generateVideo() call in the script uses
 - `MODEL_TYPE_MISMATCH` — a label's model is catalogued the wrong way for the primitive that calls it (agent() needs a text-output model — one whose output modalities include audio or video is refused, use generateAudio() for an audio-output model; decide() needs modelType 'decision'; generateImage() needs output modalities including 'image'; generateAudio() needs output modalities including 'audio')
-- `PRIMITIVE_PROVIDER_UNSUPPORTED` — a decisions/images/audio label's model.default does not start with 'openrouter/' — decide()/generateImage()/generateAudio() only dispatch through the openrouter gateway
-- `MODEL_TYPE_UNVERIFIED` — warning: this model's modelType could not be verified against the catalog; the decide()/generateImage()/generateAudio() call proceeds unchecked
-- `PRIMITIVE_INPUT_INVALID` — a decide()/generateImage()/generateAudio() call argument (state, questions, prompt, inputImages, or outDir) does not match its required shape
+- `PRIMITIVE_PROVIDER_UNSUPPORTED` — a primitive label's model.default does not start with 'openrouter/' — these primitives only dispatch through the openrouter gateway
+- `MODEL_TYPE_UNVERIFIED` — warning: this model's modelType could not be verified against the catalog; the primitive call proceeds unchecked
+- `PRIMITIVE_INPUT_INVALID` — a primitive call argument (decide/generateImage/generateAudio/embed/rerank/transcribe/generateSpeech/generateVideo options) does not match its required shape
 - `IMAGE_PATH_REFUSED` — a generateImage() inputImages entry, or a generateImage()/generateAudio() outDir, resolves outside the run/asset workspace, or is not a plain regular file of an accepted type/size
 - `PRICE_UNKNOWN` — a decisions/images label's model has no catalogued price (pricing.image_output or the chat price fields are absent) — the engine refused the call rather than dispatch at an unknown cost (generateAudio() is never refused for this: it is charged the provider's own reported per-call cost)
-- `PRIMITIVE_FAILED` — a decide()/generateImage()/generateAudio() call did not succeed after the engine's retry policy; detail.reason carries http|timeout|aborted|network|no_output|malformed|response_too_large|write
+- `PRIMITIVE_FAILED` — a primitive call (decide/generateImage/generateAudio/embed/rerank/transcribe/generateSpeech/generateVideo) did not succeed after the engine's retry policy; detail.reason carries http|timeout|aborted|network|no_output|malformed|response_too_large|write
 - `PARAM_CONTRACT_INVALID` — the declared parameter contract itself is malformed or out of its own bounds; also returned at run_start admission when overrides.agents (or overrides.agents.<label>) is not an object
 - `PARAM_OUT_OF_RANGE` — a declared or overridden parameter value is outside its allowed range
 - `INVALID_SCHEMA` — an agent()'s declared `schema` option is not a valid JSON Schema; see the thrown message for Ajv's own compile error

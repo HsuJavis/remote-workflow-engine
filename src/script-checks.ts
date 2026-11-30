@@ -19,7 +19,8 @@
 // registration refusal; the refusal moved to admission (run-manager.ts's `start()`), where it can
 // act BEFORE any side effect and is checked against the real, workflow-scoped catalog rather than a
 // script-text regex. This module now checks only PARSE_ERROR.
-import { PRIMITIVE_NAMES } from './primitives/registry.js';
+import { PRIMITIVE_NAMES, PRIMITIVES } from './primitives/registry.js';
+import { scriptBindings } from './script-bindings.js';
 import * as vm from 'node:vm';
 import { parse } from 'acorn';
 import { checkMeta } from './sandbox/guards.js';
@@ -98,6 +99,7 @@ function parseErrorFor(script: string, err: unknown): ScriptCheckError {
 // alias (`const d = decide; d(...)`) hides the call from `scanPrimitiveCalls` exactly the way it
 // hides an `agent()` call from `scanAgentCalls`.
 const CALLABLE_API_NAMES = new Set<string>(['agent', 'phase', 'parallel', 'pipeline', 'workflow', ...PRIMITIVE_NAMES]);
+const SHADOWABLE = new Set<string>(PRIMITIVES.filter((p) => p.shadowable).map((p) => p.name));
 
 /** Minimal estree walk that also hands the visitor the PARENT node and the property key the current
  *  node was reached through (e.g. `'callee'`, `'params'`, `'id'`) — `script-spans.ts`'s own walker
@@ -189,6 +191,9 @@ function checkTopLevelFunctionWrapper(body: string, program: { body?: unknown[] 
  *  evaluated as a separate program; the owner-decision write-up in this fix's report covers it. */
 function checkSandboxApiAliasing(body: string, root: Record<string, unknown>): ScriptCheckError | null {
   let found: { name: string; line: number; source?: string; hidden?: boolean } | null = null;
+  // a shadowable primitive name the script binds itself is its own helper, not the sandbox global
+  const bound = scriptBindings(body);
+  const apiNames = new Set([...CALLABLE_API_NAMES].filter((name) => !(SHADOWABLE.has(name) && bound.has(name))));
   walkWithParent(root, null, null, (n, parent, key) => {
     if (found) return;
 
@@ -202,7 +207,7 @@ function checkSandboxApiAliasing(body: string, root: Record<string, unknown>): S
           !computed && prop?.['type'] === 'Identifier' ? (prop['name'] as string)
           : computed && prop?.['type'] === 'Literal' && typeof prop['value'] === 'string' ? (prop['value'] as string)
           : undefined;
-        const isApiName = literalName !== undefined && CALLABLE_API_NAMES.has(literalName);
+        const isApiName = literalName !== undefined && apiNames.has(literalName);
         if (isApiName || (computed && literalName === undefined)) {
           const start = typeof n['start'] === 'number' ? (n['start'] as number) : 0;
           const line = body.slice(0, start).split('\n').length;
@@ -212,7 +217,7 @@ function checkSandboxApiAliasing(body: string, root: Record<string, unknown>): S
       }
     }
 
-    if (n['type'] !== 'Identifier' || typeof n['name'] !== 'string' || !CALLABLE_API_NAMES.has(n['name'] as string)) return;
+    if (n['type'] !== 'Identifier' || typeof n['name'] !== 'string' || !apiNames.has(n['name'] as string)) return;
     if (!parent) return;
     const pType = parent['type'];
     // Binding / non-value positions — not a reference to the sandbox global at all.

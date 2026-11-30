@@ -250,12 +250,12 @@ export const ERROR_CATALOG = {
   // #169: agent() refuses a model whose output modalities include audio or video (agent() returns
   // text only, so that output would be silently dropped) and names generateAudio() as the fix.
   MODEL_TYPE_MISMATCH: { see: 'workflow_authoring_guide', hint: "a label's model is catalogued the wrong way for the primitive that calls it (agent() needs a text-output model — one whose output modalities include audio or video is refused, use generateAudio() for an audio-output model; decide() needs modelType 'decision'; generateImage() needs output modalities including 'image'; generateAudio() needs output modalities including 'audio')" },
-  PRIMITIVE_PROVIDER_UNSUPPORTED: { see: 'workflow_authoring_guide', hint: "a decisions/images/audio label's model.default does not start with 'openrouter/' — decide()/generateImage()/generateAudio() only dispatch through the openrouter gateway" },
+  PRIMITIVE_PROVIDER_UNSUPPORTED: { see: 'workflow_authoring_guide', hint: "a primitive label's model.default does not start with 'openrouter/' — these primitives only dispatch through the openrouter gateway" },
   // WARNING, never a refusal by itself: the catalog could not verify this model's modelType (e.g.
   // catalog unavailable, or the model is unknown/id-heuristic) — the call proceeds.
-  MODEL_TYPE_UNVERIFIED: { see: 'workflow_authoring_guide', hint: "warning: this model's modelType could not be verified against the catalog; the decide()/generateImage()/generateAudio() call proceeds unchecked" },
+  MODEL_TYPE_UNVERIFIED: { see: 'workflow_authoring_guide', hint: "warning: this model's modelType could not be verified against the catalog; the primitive call proceeds unchecked" },
   // v40 (DES-266, TASK-262): pure input-layer validation for decide()/generateImage() call args.
-  PRIMITIVE_INPUT_INVALID: { see: 'workflow_authoring_guide', hint: 'a decide()/generateImage()/generateAudio() call argument (state, questions, prompt, inputImages, or outDir) does not match its required shape' },
+  PRIMITIVE_INPUT_INVALID: { see: 'workflow_authoring_guide', hint: 'a primitive call argument (decide/generateImage/generateAudio/embed/rerank/transcribe/generateSpeech/generateVideo options) does not match its required shape' },
   // v40 (DES-268, ADR-090, TASK-264): generateImage() file-path/content refusals (traversal,
   // symlink escape, wrong type, oversize).
   IMAGE_PATH_REFUSED: { see: 'workflow_authoring_guide', hint: 'a generateImage() inputImages entry, or a generateImage()/generateAudio() outDir, resolves outside the run/asset workspace, or is not a plain regular file of an accepted type/size' },
@@ -265,7 +265,7 @@ export const ERROR_CATALOG = {
   PRICE_UNKNOWN: { see: 'workflow_authoring_guide', hint: "a decisions/images label's model has no catalogued price (pricing.image_output or the chat price fields are absent) — the engine refused the call rather than dispatch at an unknown cost (generateAudio() is never refused for this: it is charged the provider's own reported per-call cost)" },
   // v40 (DES-267, TASK-263): the decide()/generateImage() engine retry loop gave up (non-retryable
   // status, or retries exhausted) and surfaces this terminal code to the script's catch.
-  PRIMITIVE_FAILED: { see: 'workflow_authoring_guide', hint: 'a decide()/generateImage()/generateAudio() call did not succeed after the engine\'s retry policy; detail.reason carries http|timeout|aborted|network|no_output|malformed|response_too_large|write' },
+  PRIMITIVE_FAILED: { see: 'workflow_authoring_guide', hint: 'a primitive call (decide/generateImage/generateAudio/embed/rerank/transcribe/generateSpeech/generateVideo) did not succeed after the engine\'s retry policy; detail.reason carries http|timeout|aborted|network|no_output|malformed|response_too_large|write' },
   // issue #156 NEW-2 reverify: also returned at run_start ADMISSION (not only registration) when
   // `overrides.agents`/`overrides.agents.<label>` is the wrong shape (e.g. a bare string/array/null
   // instead of an object) — a reader of this one generic table had no way to learn that case existed.

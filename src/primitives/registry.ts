@@ -23,6 +23,11 @@ export interface PrimitiveDescriptor {
   /** Priced from the wire's own `usage.cost` only — its catalog rates are not a usable price (the
    *  catalog shows 0, or a unit that is not per token). An attempt with no wire cost is unpriced. */
   wireCostOnly: boolean;
+  /** A script that binds this name itself (its own helper) keeps it: registration then neither
+   *  scans its calls nor refuses references to it. A call that still reaches the global fails at
+   *  dispatch (nothing declared). Set on every primitive added after generateAudio, so a script
+   *  that used one of these names before it was a primitive stays valid. */
+  shadowable: boolean;
 }
 
 /** The model-type rules `checkPrimitiveModelType` knows, besides `'agent'`. */
@@ -30,14 +35,14 @@ export type PrimitiveTypeCheck = 'decision' | 'image' | 'audio' | 'embedding' | 
 
 /** Order matters: registration reports the first problem in this order. */
 export const PRIMITIVES = [
-  { name: 'decide', kind: 'decide', block: 'decisions', codePrefix: 'DECISION', dataKeys: ['state', 'questions'], typeCheck: 'decision', wireCostOnly: false },
-  { name: 'generateImage', kind: 'image', block: 'images', codePrefix: 'IMAGE', dataKeys: ['prompt', 'inputImages', 'outDir'], typeCheck: 'image', wireCostOnly: false },
-  { name: 'generateAudio', kind: 'audio', block: 'audio', codePrefix: 'AUDIO', dataKeys: ['prompt', 'voice', 'inputAudio', 'outDir'], typeCheck: 'audio', wireCostOnly: true },
-  { name: 'embed', kind: 'embed', block: 'embeddings', codePrefix: 'EMBEDDING', dataKeys: ['input'], typeCheck: 'embedding', wireCostOnly: true },
-  { name: 'rerank', kind: 'rerank', block: 'rerank', codePrefix: 'RERANK', dataKeys: ['query', 'documents', 'topN'], typeCheck: 'rerank', wireCostOnly: true },
-  { name: 'transcribe', kind: 'transcribe', block: 'transcriptions', codePrefix: 'TRANSCRIPTION', dataKeys: ['audio', 'language', 'prompt'], typeCheck: 'transcription', wireCostOnly: true },
-  { name: 'generateSpeech', kind: 'speech', block: 'speech', codePrefix: 'SPEECH', dataKeys: ['text', 'voice', 'format', 'instructions', 'outDir'], typeCheck: 'speech', wireCostOnly: true },
-  { name: 'generateVideo', kind: 'video', block: 'videos', codePrefix: 'VIDEO', dataKeys: ['prompt', 'duration', 'resolution', 'aspectRatio', 'audio', 'firstFrame', 'outDir'], typeCheck: 'video', wireCostOnly: true },
+  { name: 'decide', kind: 'decide', block: 'decisions', codePrefix: 'DECISION', dataKeys: ['state', 'questions'], typeCheck: 'decision', wireCostOnly: false, shadowable: false },
+  { name: 'generateImage', kind: 'image', block: 'images', codePrefix: 'IMAGE', dataKeys: ['prompt', 'inputImages', 'outDir'], typeCheck: 'image', wireCostOnly: false, shadowable: false },
+  { name: 'generateAudio', kind: 'audio', block: 'audio', codePrefix: 'AUDIO', dataKeys: ['prompt', 'voice', 'inputAudio', 'outDir'], typeCheck: 'audio', wireCostOnly: true, shadowable: false },
+  { name: 'embed', kind: 'embed', block: 'embeddings', codePrefix: 'EMBEDDING', dataKeys: ['input'], typeCheck: 'embedding', wireCostOnly: true, shadowable: true },
+  { name: 'rerank', kind: 'rerank', block: 'rerank', codePrefix: 'RERANK', dataKeys: ['query', 'documents', 'topN'], typeCheck: 'rerank', wireCostOnly: true, shadowable: true },
+  { name: 'transcribe', kind: 'transcribe', block: 'transcriptions', codePrefix: 'TRANSCRIPTION', dataKeys: ['audio', 'language', 'prompt'], typeCheck: 'transcription', wireCostOnly: true, shadowable: true },
+  { name: 'generateSpeech', kind: 'speech', block: 'speech', codePrefix: 'SPEECH', dataKeys: ['text', 'voice', 'format', 'instructions', 'outDir'], typeCheck: 'speech', wireCostOnly: true, shadowable: true },
+  { name: 'generateVideo', kind: 'video', block: 'videos', codePrefix: 'VIDEO', dataKeys: ['prompt', 'duration', 'resolution', 'aspectRatio', 'audio', 'firstFrame', 'outDir'], typeCheck: 'video', wireCostOnly: true, shadowable: true },
 ] as const satisfies readonly PrimitiveDescriptor[];
 
 export type PrimitiveName = (typeof PRIMITIVES)[number]['name'];
