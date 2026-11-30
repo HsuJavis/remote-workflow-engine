@@ -47,6 +47,9 @@ export interface PiChildConfig {
    *  dispatch). Present -> the child registers a `StructuredOutput` tool with exactly this input
    *  schema and reports what the model submitted on the `final` event. */
   schema?: Record<string, unknown>;
+  /** agent()'s attachments as OpenAI chat-completions content parts (image_url / file /
+   *  input_audio / video_url), added to the first user message of every provider request. */
+  attachmentParts?: Record<string, unknown>[];
   /** spec "Effort": mapped directly onto pi's `thinkingLevel` (the AgentOpts effort union
    *  `'low'|'medium'|'high'|'xhigh'|'max'` is already a subset of pi's own ThinkingLevel values).
    *  Absent -> `'off'`. */

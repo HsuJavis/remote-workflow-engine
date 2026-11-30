@@ -15,7 +15,7 @@ export const DEFAULT_OUT_DIR = 'generated';
 
 type PathRefusedReason = 'escape' | 'not_regular' | 'too_large' | 'unsupported_type';
 
-function pathRefused(reason: PathRefusedReason, subject: string, kindWord: PrimitiveName = 'generateImage'): never {
+function pathRefused(reason: PathRefusedReason, subject: string, kindWord: PrimitiveName | 'agent' = 'generateImage'): never {
   throw codedError('IMAGE_PATH_REFUSED', `IMAGE_PATH_REFUSED: ${kindWord}: ${subject} ${reason}`, { reason });
 }
 
@@ -48,7 +48,7 @@ export function sniffAudioMime(buf: Buffer): AudioMime | null {
 
 /** Rejects a lexical escape (absolute / any `..` segment) BEFORE touching the filesystem — same
  *  raw-string-first discipline as `inputs.ts`'s `outDir` check. */
-function assertLexicallyContained(rel: string, subject: string, kindWord: PrimitiveName = 'generateImage'): void {
+function assertLexicallyContained(rel: string, subject: string, kindWord: PrimitiveName | 'agent' = 'generateImage'): void {
   if (isAbsolute(rel)) pathRefused('escape', subject, kindWord);
   for (const segment of rel.split('/')) {
     if (segment === '..') pathRefused('escape', subject, kindWord);
@@ -72,7 +72,7 @@ export async function readContainedFile<M extends string>(
   maxBytes: number,
   sniff: (data: Buffer) => M | null,
   subject: string,
-  kindWord: PrimitiveName,
+  kindWord: PrimitiveName | 'agent',
 ): Promise<{ data: Buffer; mimeType: M; sha256: string }> {
   assertLexicallyContained(rel, subject, kindWord);
   const candidate = join(root, rel);
@@ -107,7 +107,7 @@ export function sniffInputAudio(buf: Buffer): InputAudioFormat | null {
  *  where `mkdir -p` would really land (`resolveLanding` follows every existing symlinked component,
  *  intermediate ones included) must be contained — refused before anything is created; THEN
  *  `mkdir -p`; THEN the realpath + containment re-check as defence in depth. */
-export async function resolveOutDir(root: string, outDir: string | undefined, kindWord: PrimitiveName = 'generateImage'): Promise<string> {
+export async function resolveOutDir(root: string, outDir: string | undefined, kindWord: PrimitiveName | 'agent' = 'generateImage'): Promise<string> {
   const rel = outDir ?? DEFAULT_OUT_DIR;
   const abs = join(root, rel);
   if (!isPathContained(resolveLanding(abs), root)) pathRefused('escape', 'outDir', kindWord);

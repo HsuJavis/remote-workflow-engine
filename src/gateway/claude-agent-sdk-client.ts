@@ -8,8 +8,9 @@
 // real) ANTHROPIC_API_KEY — D-R2 hermeticity: this class never reads or forwards a real host
 // credential; `queryImpl` stays injectable (unit tier fakes the SDK module entirely — UT-018;
 // integration tier points the real export at a local stub /v1/messages server — IT-015).
+import { anthropicContentBlock, type LoadedAttachment } from '../attachments.js';
 import { query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
-import type { CanUseTool, HookCallback, Options, SDKMessage, SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, HookCallback, Options, SDKMessage, SDKUserMessage, SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
 import { existsSync, readdirSync, statSync, mkdirSync, mkdtempSync, rmSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -963,7 +964,7 @@ export class ClaudeAgentSdkGatewayClient implements GatewayClient {
     return resolveMcpConfigs({ resolveMcp: this._config.resolveMcp, secretSource: this._config.secretSource }, workflow, names, runId, workspace);
   }
 
-  async invoke(req: { prompt: string; opts: AgentOpts; runId: string; agentId: string; signal?: AbortSignal; workspace?: string; assets?: { roots: { workflow: string; global: string }; declared: { skills: string[]; mcp: string[] }; workflow: string }; onHarness?: (h: HarnessDescriptor, applied?: EffortApplied) => Promise<void>; onEvent?: (ev: TranscriptEvent) => void | Promise<void>;
+  async invoke(req: { prompt: string; opts: AgentOpts; runId: string; agentId: string; signal?: AbortSignal; workspace?: string; assets?: { roots: { workflow: string; global: string }; declared: { skills: string[]; mcp: string[] }; workflow: string }; attachments?: LoadedAttachment[]; onHarness?: (h: HarnessDescriptor, applied?: EffortApplied) => Promise<void>; onEvent?: (ev: TranscriptEvent) => void | Promise<void>;
     /** issue #127: live cumulative-usage callback — see `GatewayClient.invoke`'s own doc. Wrapped
      *  below (never forwarded raw) so the caller always sees the sum across every attempt, not just
      *  the attempt currently in flight. */
@@ -976,6 +977,12 @@ export class ClaudeAgentSdkGatewayClient implements GatewayClient {
     // fresh CLI session per call, so it refuses rather than answer without them.
     if (req.opts.keepSession === true) {
       return { ok: false, provider: 'claude-agent-sdk', transport: 'claude-agent-sdk', reason: 'terminal', retryable: false, detail: 'SESSION_KEEP_UNSUPPORTED_BY_HARNESS: keepSession needs the pi harness (gateway:"pi"); this engine dispatches through the Claude Agent SDK, which starts every call afresh' };
+    }
+    // The Anthropic message format has image and document (PDF) blocks only — audio and video
+    // would have nowhere to go, so the call is refused rather than sent without them.
+    const unsendable = (req.attachments ?? []).filter((a) => anthropicContentBlock(a) === null);
+    if (unsendable.length > 0) {
+      return { ok: false, provider: 'claude-agent-sdk', transport: 'claude-agent-sdk', reason: 'terminal', retryable: false, detail: `ATTACHMENT_UNSUPPORTED_BY_HARNESS: this engine dispatches through the Claude Agent SDK, which can send images and PDFs only — ${unsendable.map((a) => `${a.path} (${a.kind})`).join(', ')} needs the pi harness (gateway:"pi")` };
     }
     // D-F7: bounded race only when a timeout is in effect — otherwise unchanged legacy behavior (a
     // single unbounded attempt). issue #24/#22: a per-call AgentOpts.timeoutMs counts as "in effect"
@@ -1047,7 +1054,7 @@ export class ClaudeAgentSdkGatewayClient implements GatewayClient {
     return last;
   }
 
-  private async _invokeOnce(req: { prompt: string; opts: AgentOpts; runId: string; agentId: string; signal?: AbortSignal; workspace?: string; assets?: { roots: { workflow: string; global: string }; declared: { skills: string[]; mcp: string[] }; workflow: string }; onHarness?: (h: HarnessDescriptor, applied?: EffortApplied) => Promise<void>; onEvent?: (ev: TranscriptEvent) => void | Promise<void>; onUsage?: (cumulative: Tokens) => void; caps?: Caps }, attempt = 1): Promise<GatewayResult> {
+  private async _invokeOnce(req: { prompt: string; opts: AgentOpts; runId: string; agentId: string; signal?: AbortSignal; workspace?: string; assets?: { roots: { workflow: string; global: string }; declared: { skills: string[]; mcp: string[] }; workflow: string }; attachments?: LoadedAttachment[]; onHarness?: (h: HarnessDescriptor, applied?: EffortApplied) => Promise<void>; onEvent?: (ev: TranscriptEvent) => void | Promise<void>; onUsage?: (cumulative: Tokens) => void; caps?: Caps }, attempt = 1): Promise<GatewayResult> {
     // issue #24/#22: per-call AgentOpts.timeoutMs overrides the configured default (both directions);
     // MUST match invoke()'s attempts calc above so a bounded attempt count never pairs with an
     // unbounded timer (or vice-versa). resolveTimeout rejects a bad value → gateway default applies.
@@ -1652,7 +1659,15 @@ export class ClaudeAgentSdkGatewayClient implements GatewayClient {
         dropSkillsRoot();
         return abortedBeforeDispatch();
       }
-      const session = this._query({ prompt: req.prompt, options });
+      // with attachments the prompt goes as ONE streamed user message: the text, then each file's
+      // image/document block (base64) — never written into the prompt text itself
+      const blocks = (req.attachments ?? []).map((a) => anthropicContentBlock(a)!);
+      const prompt = blocks.length === 0
+        ? req.prompt
+        : (async function* (): AsyncGenerator<SDKUserMessage> {
+            yield { type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: req.prompt }, ...blocks] as never } };
+          })();
+      const session = this._query({ prompt, options });
       // issue #127: this attempt's own latest-known cumulative usage, mirrored from EVERY `onUsage`
       // call `_drain` makes — read below when the `bound` abort/timeout race (not `drain` itself)
       // decides the outcome, so a call whose returned Promise is abandoned mid-stream still reports

@@ -134,10 +134,32 @@ function toPiMcpServerConfig(cfg: NonNullable<PiChildConfig['mcp']>[string]): Pi
  *  run's workspace, and under the `rwe` service user a write to `/home/rwe/.pi`) — this override
  *  avoids it completely; the ONLY servers this session ever sees are the ones `engineMcpExtension`
  *  registers below. */
+/** The chat-completions payload with `parts` appended to its first user message (a string content
+ *  becomes `[{type:'text'}, ...parts]`). Any other payload shape is returned unchanged. */
+export function withAttachmentParts(payload: unknown, parts: Record<string, unknown>[]): unknown {
+  if (parts.length === 0 || payload === null || typeof payload !== 'object') return undefined;
+  const messages = (payload as { messages?: unknown }).messages;
+  if (!Array.isArray(messages)) return undefined;
+  const at = messages.findIndex((m) => (m as { role?: unknown } | null)?.role === 'user');
+  if (at < 0) return undefined;
+  const first = messages[at] as { content?: unknown };
+  const content = typeof first.content === 'string' ? [{ type: 'text', text: first.content }] : Array.isArray(first.content) ? first.content : [];
+  const next = [...messages];
+  next[at] = { ...first, content: [...content, ...parts] };
+  return { ...(payload as object), messages: next };
+}
+
 async function buildResourceLoader(config: PiChildConfig): Promise<ResourceLoader> {
   const mcpEntries = Object.entries(config.mcp ?? {});
-  if (mcpEntries.length === 0 && (config.skillPaths?.length ?? 0) === 0) {
+  const parts = config.attachmentParts ?? [];
+  if (mcpEntries.length === 0 && (config.skillPaths?.length ?? 0) === 0 && parts.length === 0) {
     return emptyResourceLoader(config.systemPrompt);
+  }
+  // agent()'s attachments: pi's own message model carries text and images only, so every file
+  // rides the provider request itself — added to the FIRST user message (the call's prompt) of
+  // each request, so tool-loop and reminder turns still see them.
+  function attachmentExtension(pi: ExtensionAPI): void {
+    pi.on('before_provider_request', (event) => withAttachmentParts(event.payload, parts));
   }
   function engineMcpExtension(pi: ExtensionAPI): void {
     for (const [name, cfg] of mcpEntries) {
@@ -154,9 +176,12 @@ async function buildResourceLoader(config: PiChildConfig): Promise<ResourceLoade
     noThemes: true,
     systemPrompt: config.systemPrompt,
     additionalSkillPaths: config.skillPaths ?? [],
-    extensionFactories: mcpEntries.length > 0
-      ? [createMcpExtension({ loadConfig: () => ({ servers: [], errors: [] }), logPath: join(config.agentDir, 'mcp.log') }), engineMcpExtension]
-      : [],
+    extensionFactories: [
+      ...(mcpEntries.length > 0
+        ? [createMcpExtension({ loadConfig: () => ({ servers: [], errors: [] }), logPath: join(config.agentDir, 'mcp.log') }), engineMcpExtension]
+        : []),
+      ...(parts.length > 0 ? [attachmentExtension] : []),
+    ],
   });
   await loader.reload();
   return loader;

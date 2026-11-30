@@ -1100,7 +1100,17 @@ export function buildAuthoringGuide(ceilings: GuideCeilings): string {
         "if set, is this agent's system prompt: it replaces the harness default, and a caller can " +
         'never override it. Each harness keeps its own fixed lines around it — the Claude CLI puts its ' +
         'one-line agent identity before your text, the pi harness appends the working directory after ' +
-        'it. Without `options.schema` the call resolves to the agent\'s final text ' +
+        "it. `options.attachments`, if set, is a list of 1–8 workspace-relative files handed to the " +
+        'model with the prompt (≤ 20 MB each, ≤ 32 MB together), each typed by its own bytes: images ' +
+        '(png/jpeg/gif/webp), PDFs, audio (mp3/wav/ogg/flac/m4a) and video (mp4/mov/webm). The paths ' +
+        'may be computed at run time (e.g. a `generateImage()` result) but a caller can never override ' +
+        'them; a changed file re-runs the call on resume. On the pi harness every kind is sent with an ' +
+        '`openrouter/*` model (an `ollama/*` model takes images only); the Claude Agent SDK gateway ' +
+        'sends images and PDFs only. A file the gateway cannot send makes the call fail ' +
+        '(`ATTACHMENT_UNSUPPORTED_BY_HARNESS` in run_status), never run without it; it cannot be ' +
+        "combined with `keepSession`. Pick a model whose models_list `modalities.in` includes the kind " +
+        "(`'image'`, `'file'` for PDF, `'audio'`, `'video'`). A path outside the workspace, a missing " +
+        'file or an unknown type is refused `IMAGE_PATH_REFUSED` at the call. Without `options.schema` the call resolves to the agent\'s final text ' +
         "(a string). With `options.schema` — an object JSON Schema, `{ type: 'object', properties: " +
         "{...} }` — the agent gets a `StructuredOutput` tool whose input schema is exactly yours and " +
         'must finish by calling it: the call resolves to that validated object, so there is nothing to ' +
