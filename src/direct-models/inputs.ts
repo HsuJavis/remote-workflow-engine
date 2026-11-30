@@ -211,6 +211,40 @@ export function validateTranscribeInput(label: string, opts: unknown): { audio: 
   return { audio, language: language as string | undefined, prompt: prompt as string | undefined };
 }
 
+/** generateSpeech(): bounds on the text and the free-form voice/style fields. */
+export const MAX_SPEECH_TEXT_BYTES = 16_384;
+const MAX_SPEECH_FIELD_BYTES = 1024;
+
+/** generateSpeech()'s closed `{text, voice?, format?, instructions?, outDir?}`. `format` is the
+ *  file asked for: 'wav' (the default) or 'mp3'. */
+export function validateSpeechInput(label: string, opts: unknown): { text: string; voice: string | undefined; format: 'wav' | 'mp3'; instructions: string | undefined; outDir: string | undefined } {
+  if (!isPlainObject(opts)) invalid('generateSpeech', label, 'opts', 'must be an object');
+  assertClosedKeys(label, 'generateSpeech', opts, ['text', 'voice', 'format', 'instructions', 'outDir']);
+  const text = opts['text'];
+  if (typeof text !== 'string' || text.length === 0) invalid('generateSpeech', label, 'text', 'must be a non-empty string');
+  if (Buffer.byteLength(text) > MAX_SPEECH_TEXT_BYTES) invalid('generateSpeech', label, 'text', `exceeds ${MAX_SPEECH_TEXT_BYTES} bytes`);
+  const optionalString = (key: 'voice' | 'instructions'): string | undefined => {
+    const v = opts[key];
+    if (v === undefined) return undefined;
+    if (typeof v !== 'string' || v.length === 0) invalid('generateSpeech', label, key, 'must be a non-empty string');
+    if (Buffer.byteLength(v) > MAX_SPEECH_FIELD_BYTES) invalid('generateSpeech', label, key, `exceeds ${MAX_SPEECH_FIELD_BYTES} bytes`);
+    return v;
+  };
+  const voice = optionalString('voice');
+  const instructions = optionalString('instructions');
+  const format = opts['format'] ?? 'wav';
+  if (format !== 'wav' && format !== 'mp3') invalid('generateSpeech', label, 'format', "must be 'wav' or 'mp3'");
+  const outDirRaw = opts['outDir'];
+  let outDir: string | undefined;
+  if (outDirRaw !== undefined) {
+    if (typeof outDirRaw !== 'string' || outDirRaw.length === 0) invalid('generateSpeech', label, 'outDir', 'must be a non-empty string');
+    if (Buffer.byteLength(outDirRaw) > MAX_OUTDIR_BYTES) invalid('generateSpeech', label, 'outDir', `exceeds ${MAX_OUTDIR_BYTES} bytes`);
+    assertOutDirContained(outDirRaw, 'generateSpeech');
+    outDir = outDirRaw;
+  }
+  return { text, voice, format, instructions, outDir };
+}
+
 /** Rejects (IMAGE_PATH_REFUSED, reason 'escape') any outDir that could resolve outside the
  *  workspace — checked on the RAW string (never `path.normalize`d first: `normalize('a/../b')`
  *  collapses to `'b'`, which would silently hide the escape). A lone `'.'` segment (anywhere,

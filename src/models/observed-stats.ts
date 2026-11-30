@@ -115,6 +115,8 @@ export interface ObservedForRef {
   rerank?: CallStats | null;
   /** transcribe() calls. */
   transcribe?: CallStats | null;
+  /** generateSpeech() calls. */
+  speech?: CallStats | null;
   probeLatencyMs?: number | null;
 }
 

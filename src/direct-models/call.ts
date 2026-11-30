@@ -838,3 +838,45 @@ export async function runTranscribe(
   );
   return { text: value, attempts, providerMsTotal, backoffMsTotal, spends };
 }
+
+/** generateSpeech()'s provider call — OpenRouter `POST /audio/speech`, which answers with the raw
+ *  audio bytes (no JSON, so no `usage.cost`: the attempt is unpriced unless a cost becomes
+ *  readable). An empty body is no output. */
+export async function runSpeech(
+  req: { model: string; text: string; voice: string | undefined; format: 'wav' | 'mp3'; instructions: string | undefined; timeoutMs: number; retries: number; runSignal: AbortSignal; label?: string },
+  deps: DirectDeps,
+): Promise<{ audio: Buffer; attempts: number; providerMsTotal: number; backoffMsTotal: number; spends: FailedSpend[] }> {
+  const body = JSON.stringify({
+    model: req.model,
+    input: req.text,
+    response_format: req.format,
+    ...(req.voice !== undefined ? { voice: req.voice } : {}),
+    ...(req.instructions !== undefined ? { instructions: req.instructions } : {}),
+  });
+  const empty = Buffer.alloc(0);
+  const { value, attempts, providerMsTotal, backoffMsTotal, spends } = await runWithRetry(
+    'generateSpeech',
+    req.label,
+    req.timeoutMs,
+    req.retries,
+    req.runSignal,
+    deps,
+    MAX_AUDIO_RESPONSE_BYTES,
+    async (fetchImpl, signal) => {
+      try {
+        const res = await fetchImpl(`${OPENROUTER_BASE_URL}/audio/speech`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${deps.resolveKey() ?? ''}`, 'content-type': 'application/json' },
+          body,
+          signal,
+        });
+        if (!res.ok) return { piStop: 'error', hasOutput: false, malformed: false, value: empty };
+        const audio = Buffer.from(await res.arrayBuffer());
+        return { piStop: 'stop', hasOutput: audio.length > 0, malformed: false, value: audio };
+      } catch {
+        return { piStop: 'error', hasOutput: false, malformed: false, value: empty };
+      }
+    },
+  );
+  return { audio: value, attempts, providerMsTotal, backoffMsTotal, spends };
+}

@@ -290,7 +290,7 @@ export interface AgentOpts {
 /** v40 (DES-264, ARCH-194/192/190, TASK-260): the engine-owned primitives alongside agent() —
  *  decide() (a structured-answer question), generateImage() and (#169) generateAudio() (the two
  *  file-producing calls). */
-export type PrimitiveKind = 'decide' | 'image' | 'audio' | 'embed' | 'rerank' | 'transcribe';
+export type PrimitiveKind = 'decide' | 'image' | 'audio' | 'embed' | 'rerank' | 'transcribe' | 'speech';
 
 /** v40 (DES-264, TASK-260): one decide() question, closed on its own `type` (bool/choice/score) —
  *  `criteria` names the allowed answer shape per type. */

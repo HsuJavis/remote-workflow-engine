@@ -118,7 +118,7 @@ const MAX_ITEMS = 4096;
 /** The primitives after generateAudio(), each a `(label, opts)` global calling `api.callPrimitive`.
  *  Must equal the registry's (src/primitives/registry.ts) rows after generateAudio — pinned by
  *  tests/unit/primitive-registry.test.ts, since this file cannot import the registry. */
-export const GENERIC_PRIMITIVES = ['embed', 'rerank', 'transcribe'] as const;
+export const GENERIC_PRIMITIVES = ['embed', 'rerank', 'transcribe', 'generateSpeech'] as const;
 export const SANDBOX_GLOBALS = ['agent', 'decide', 'generateImage', 'generateAudio', ...GENERIC_PRIMITIVES, 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', 'workflow', 'Date', 'Math', 'Intl'] as const;
 
 /** One of the three calls `guardedDate`/`guardedMath` above refuse, plus the guide-facing reasoning

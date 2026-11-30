@@ -242,6 +242,7 @@ const MODALITY_RULES: Partial<Record<PrimitiveTypeCheck, { modalities: readonly 
   embedding: { modalities: ['embeddings', 'embedding'], modelType: 'embedding' },
   rerank: { modalities: ['rerank'], modelType: 'rerank' },
   transcription: { modalities: ['transcription'], modelType: 'stt' },
+  speech: { modalities: ['speech'], modelType: 'tts' },
 };
 
 const REQUIRED_MODEL_TYPE: Record<'agent' | 'decision', ModelType> = {
