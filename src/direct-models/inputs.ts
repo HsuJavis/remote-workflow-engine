@@ -123,9 +123,13 @@ export function validateImageInput(label: string, opts: unknown): { prompt: stri
 
 /** #169: generateAudio()'s closed `{prompt, outDir?}` — same prompt/outDir rules as generateImage
  *  (no input files: audio models here take a text prompt only). */
-export function validateAudioInput(label: string, opts: unknown): { prompt: string; outDir: string | undefined } {
+export function validateAudioInput(label: string, opts: unknown): { prompt: string; outDir: string | undefined; voice?: string; inputAudio?: string } {
   if (!isPlainObject(opts)) invalid('generateAudio', label, 'opts', 'must be an object');
-  assertClosedKeys(label, 'generateAudio', opts, ['prompt', 'outDir']);
+  assertClosedKeys(label, 'generateAudio', opts, ['prompt', 'voice', 'inputAudio', 'outDir']);
+  const voice = opts['voice'];
+  if (voice !== undefined && (typeof voice !== 'string' || voice.length === 0 || Buffer.byteLength(voice) > 64)) invalid('generateAudio', label, 'voice', 'must be a non-empty string of at most 64 bytes');
+  const inputAudio = opts['inputAudio'];
+  if (inputAudio !== undefined && (typeof inputAudio !== 'string' || inputAudio.length === 0 || Buffer.byteLength(inputAudio) > MAX_OUTDIR_BYTES)) invalid('generateAudio', label, 'inputAudio', 'must be a non-empty workspace-relative path');
   const prompt = opts['prompt'];
   if (typeof prompt !== 'string' || prompt.length === 0) invalid('generateAudio', label, 'prompt', 'must be a non-empty string');
   if (Buffer.byteLength(prompt) > MAX_AUDIO_PROMPT_BYTES) invalid('generateAudio', label, 'prompt', `exceeds ${MAX_AUDIO_PROMPT_BYTES} bytes`);
@@ -137,7 +141,7 @@ export function validateAudioInput(label: string, opts: unknown): { prompt: stri
     assertOutDirContained(outDirRaw, 'generateAudio');
     outDir = outDirRaw;
   }
-  return { prompt, outDir };
+  return { prompt, outDir, ...(voice !== undefined ? { voice: voice as string } : {}), ...(inputAudio !== undefined ? { inputAudio: inputAudio as string } : {}) };
 }
 
 /** embed(): at most this many texts per call, and this many bytes of text in total. */

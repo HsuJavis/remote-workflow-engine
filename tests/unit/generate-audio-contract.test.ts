@@ -31,7 +31,7 @@ describe('#169: scanPrimitiveCalls finds generateAudio() labels', () => {
       expect.objectContaining({ code: 'PARAM_IN_SCRIPT', key: 'model', hint: 'move \'model\' to meta.params.audio.song.model.default' }),
       expect.objectContaining({ code: 'PARAM_UNKNOWN', key: 'inputImages' }),
     ]);
-    expect(r.violations[1]!.hint).toMatch(/Accepted: prompt, outDir/);
+    expect(r.violations[1]!.hint).toMatch(/Accepted: prompt, voice, inputAudio, outDir/);
   });
 
   it('a non-literal label is refused', () => {
