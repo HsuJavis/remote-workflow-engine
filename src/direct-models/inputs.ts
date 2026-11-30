@@ -220,7 +220,8 @@ export const MAX_SPEECH_TEXT_BYTES = 16_384;
 const MAX_SPEECH_FIELD_BYTES = 1024;
 
 /** generateSpeech()'s closed `{text, voice?, format?, instructions?, outDir?}`. `format` is the
- *  file asked for: 'wav' (the default) or 'mp3'. */
+ *  file asked for: 'mp3' (the default — what most speech models produce) or 'wav' (Gemini TTS, which
+ *  refuses mp3). */
 export function validateSpeechInput(label: string, opts: unknown): { text: string; voice: string | undefined; format: 'wav' | 'mp3'; instructions: string | undefined; outDir: string | undefined } {
   if (!isPlainObject(opts)) invalid('generateSpeech', label, 'opts', 'must be an object');
   assertClosedKeys(label, 'generateSpeech', opts, ['text', 'voice', 'format', 'instructions', 'outDir']);
@@ -236,7 +237,7 @@ export function validateSpeechInput(label: string, opts: unknown): { text: strin
   };
   const voice = optionalString('voice');
   const instructions = optionalString('instructions');
-  const format = opts['format'] ?? 'wav';
+  const format = opts['format'] ?? 'mp3';
   if (format !== 'wav' && format !== 'mp3') invalid('generateSpeech', label, 'format', "must be 'wav' or 'mp3'");
   const outDirRaw = opts['outDir'];
   let outDir: string | undefined;

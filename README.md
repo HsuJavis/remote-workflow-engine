@@ -255,7 +255,7 @@
   - `rerank(label, {query, documents, topN?})` → `{results:[{index, score}]}`（`rerank`；最相關的排前面）
   - `transcribe(label, {audio, language?, prompt?})` → `{text}`（`transcriptions`；workspace 音檔 ≤ 25 MB）
   - `generateSpeech(label, {text, voice?, format?, instructions?, outDir?})` → `{files}`（`speech`；文字轉語音，
-    wav 或 mp3；這個端點不回報費用，一律記為 unpriced）
+    預設 mp3，Gemini TTS 要指定 `format:'wav'`；這個端點不回報費用，一律記為 unpriced）
   - `generateVideo(label, {prompt, duration?, resolution?, aspectRatio?, audio?, firstFrame?, outDir?})` → `{files}`
     （`videos`；非同步任務：送出、每 10 秒查狀態、完成後下載，全部算在該 label 的 `timeoutMs` 內；run 在任務
     進行中被暫停，恢復時會重新送出並再付一次費）
