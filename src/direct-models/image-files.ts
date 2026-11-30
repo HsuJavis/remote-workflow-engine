@@ -8,7 +8,7 @@ import { constants } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { codedError } from '../errors.js';
-import type { AudioFile, AudioMime, ImageFile, ImageMime } from '../types.js';
+import type { AudioFile, AudioMime, ImageFile, ImageMime, VideoFile, VideoMime } from '../types.js';
 import { isPathContained, resolveLanding } from '../path-containment.js';
 
 export const DEFAULT_OUT_DIR = 'generated';
@@ -147,6 +147,24 @@ export async function writeImages(root: string, absDir: string, label: string, c
 /** #169: generateAudio()'s write — the ONE output file as `${label}-${callSeq}-0.<ext>`, same
  *  atomic tmp+rename as `writeImages`; bytes that sniff to no known audio type -> `null`, nothing
  *  written (the caller turns that into a `no_output` failure). */
+/** A generated video's type by its bytes: MP4-family (`ftyp`, QuickTime for the `qt  ` brand) or
+ *  WebM/Matroska. */
+export function sniffVideoMime(buf: Buffer): VideoMime | null {
+  if (buf.length >= 12 && buf.toString('ascii', 4, 8) === 'ftyp') return buf.toString('ascii', 8, 12) === 'qt  ' ? 'video/quicktime' : 'video/mp4';
+  if (buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return 'video/webm';
+  return null;
+}
+
+/** Writes one generated video under `absDir` (atomically, like `writeAudio`); `null` when the bytes
+ *  are not a known video type. */
+export async function writeVideo(root: string, absDir: string, label: string, callSeq: number, data: Buffer): Promise<VideoFile | null> {
+  const mimeType = sniffVideoMime(data);
+  if (!mimeType) return null;
+  const ext = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' }[mimeType];
+  const finalPath = await writeAtomic(absDir, `${label}-${callSeq}-0.${ext}`, data);
+  return { path: toWorkspaceRelative(root, finalPath), mimeType, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') };
+}
+
 /** Raw 16-bit little-endian mono PCM (what an OpenAI-style audio chat streams as `pcm16`) wrapped in
  *  a WAV header, so the written file is playable and sniffs as audio/wav. */
 export function pcm16ToWav(pcm: Buffer, sampleRate = 24_000): Buffer {
@@ -198,7 +216,7 @@ async function writeAtomic(absDir: string, name: string, data: Buffer): Promise<
 /** True iff every listed file is present, contained, a regular (non-symlink) file, and its size +
  *  sha256 match the journaled values. Any single mismatch (missing, symlinked, size, hash) -> false
  *  — never throws. */
-export async function verifyFiles(root: string, files: ReadonlyArray<ImageFile | AudioFile>): Promise<boolean> {
+export async function verifyFiles(root: string, files: ReadonlyArray<ImageFile | AudioFile | VideoFile>): Promise<boolean> {
   for (const f of files) {
     const abs = join(root, f.path);
     if (!isPathContained(abs, root)) return false;

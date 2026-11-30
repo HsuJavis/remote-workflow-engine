@@ -25,7 +25,7 @@ function contractWith(model: AgentParamSpec['model']) {
 describe('agent model override vs output modalities (#169)', () => {
   it.each([
     ['openrouter/google/lyria-3-clip-preview', /includes audio.*generateAudio\(\)/],
-    ['openrouter/google/gemini-omni-1.2-flash', /includes video, which agent\(\) cannot return$/],
+    ['openrouter/google/gemini-omni-1.2-flash', /includes video, which agent\(\) cannot return — declare it under meta\.params\.videos\.<label> and call generateVideo\(\) instead$/],
   ])(
     'an unconstrained model override to %s is refused MODEL_TYPE_MISMATCH',
     (ref, message) => {

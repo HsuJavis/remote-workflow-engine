@@ -43,6 +43,10 @@ export const MAX_EMBED_RESPONSE_BYTES = 33_554_432;
 export const MAX_RERANK_RESPONSE_BYTES = 8_388_608;
 /** transcribe(): the transcript JSON (verbose segments are never asked for). */
 export const MAX_TRANSCRIBE_RESPONSE_BYTES = 4_194_304;
+/** generateVideo(): the downloaded clip (one request of the attempt; status bodies are tiny). */
+export const MAX_VIDEO_RESPONSE_BYTES = 67_108_864;
+/** generateVideo(): how long to wait between status polls (the provider's own advice is 10-30 s). */
+export const VIDEO_POLL_INTERVAL_MS = 10_000;
 export const IMAGE_USAGE_INCLUDE = true; // Gate 7.5 may flip; not a key
 
 export interface AttemptObservation {
@@ -423,6 +427,9 @@ interface AttemptResult<T> {
   value: T;
   /** the codec's own usage for this attempt (if any) — charged on failure too (V40-C2). */
   tokens?: Tokens;
+  /** Set by an attempt that makes several requests (generateVideo: submit, polls, download): the
+   *  cost one of them reported, instead of the last request's own `usage.cost`. */
+  wireCostUSD?: number | null;
 }
 
 async function runWithRetry<T>(
@@ -458,7 +465,8 @@ async function runWithRetry<T>(
     }
     const { piStop, hasOutput, malformed, value, tokens } = attemptResult;
     const seam = observed.last();
-    const spend: FailedSpend = { wireCostUSD: seam?.wireCostUSD ?? null, ...(tokens !== undefined ? { tokens } : {}) };
+    const wireCostUSD = attemptResult.wireCostUSD !== undefined ? attemptResult.wireCostUSD : (seam?.wireCostUSD ?? null);
+    const spend: FailedSpend = { wireCostUSD, ...(tokens !== undefined ? { tokens } : {}) };
     spends.push(spend);
     providerMsTotal += seam?.providerMs ?? 0;
     let classification = classifyAttempt({
@@ -891,4 +899,82 @@ export async function runSpeech(
     },
   );
   return { audio: value, attempts, providerMsTotal, backoffMsTotal, spends };
+}
+
+/** generateVideo()'s provider call — OpenRouter's asynchronous video API, all of it inside ONE
+ *  attempt (and its one `timeoutMs` deadline): `POST /videos` (202 + job id), `GET /videos/{id}`
+ *  every VIDEO_POLL_INTERVAL_MS until a final status, then `GET /videos/{id}/content?index=0`.
+ *  `completed` carries the job's `usage.cost`; `failed`/`cancelled`/`expired` end the attempt with
+ *  no output (the cost those report, if any, is kept). */
+export async function runVideo(
+  req: {
+    model: string;
+    prompt: string;
+    duration: number | undefined;
+    resolution: string | undefined;
+    aspectRatio: string | undefined;
+    audio: boolean | undefined;
+    firstFrame: { data: Buffer; mimeType: string } | undefined;
+    timeoutMs: number;
+    retries: number;
+    runSignal: AbortSignal;
+    label?: string;
+  },
+  deps: DirectDeps,
+): Promise<{ video: Buffer; attempts: number; providerMsTotal: number; backoffMsTotal: number; spends: FailedSpend[] }> {
+  const body = JSON.stringify({
+    model: req.model,
+    prompt: req.prompt,
+    ...(req.duration !== undefined ? { duration: req.duration } : {}),
+    ...(req.resolution !== undefined ? { resolution: req.resolution } : {}),
+    ...(req.aspectRatio !== undefined ? { aspect_ratio: req.aspectRatio } : {}),
+    ...(req.audio !== undefined ? { generate_audio: req.audio } : {}),
+    ...(req.firstFrame !== undefined
+      ? { frame_images: [{ type: 'image_url', image_url: { url: `data:${req.firstFrame.mimeType};base64,${req.firstFrame.data.toString('base64')}` }, frame_type: 'first_frame' }] }
+      : {}),
+  });
+  const empty = Buffer.alloc(0);
+  const auth = (): Record<string, string> => ({ authorization: `Bearer ${deps.resolveKey() ?? ''}` });
+  const costOf = (j: unknown): number | null => {
+    const c = (j as { usage?: { cost?: unknown } } | null)?.usage?.cost;
+    return typeof c === 'number' && Number.isFinite(c) && c >= 0 ? c : null;
+  };
+  const { value, attempts, providerMsTotal, backoffMsTotal, spends } = await runWithRetry<Buffer>(
+    'generateVideo',
+    req.label,
+    req.timeoutMs,
+    req.retries,
+    req.runSignal,
+    deps,
+    MAX_VIDEO_RESPONSE_BYTES,
+    async (fetchImpl, signal) => {
+      let cost: number | null = null;
+      const fail = () => ({ piStop: 'error' as const, hasOutput: false, malformed: false, value: empty, wireCostUSD: cost });
+      try {
+        const submitted = await fetchImpl(`${OPENROUTER_BASE_URL}/videos`, { method: 'POST', headers: { ...auth(), 'content-type': 'application/json' }, body, signal });
+        if (!submitted.ok) return { piStop: 'error', hasOutput: false, malformed: false, value: empty };
+        const job = (await submitted.json()) as { id?: unknown } | null;
+        const id = job !== null && typeof job === 'object' && typeof job.id === 'string' && /^[\w-]{1,200}$/.test(job.id) ? job.id : null;
+        if (id === null) return { piStop: 'stop', hasOutput: true, malformed: true, value: empty };
+        for (;;) {
+          await deps.sleep(VIDEO_POLL_INTERVAL_MS, signal);
+          const polled = await fetchImpl(`${OPENROUTER_BASE_URL}/videos/${id}`, { method: 'GET', headers: auth(), signal });
+          if (!polled.ok) return fail();
+          const status = (await polled.json()) as { status?: unknown } | null;
+          cost = costOf(status) ?? cost;
+          const s = status !== null && typeof status === 'object' ? status.status : undefined;
+          if (s === 'completed') break;
+          if (s === 'failed' || s === 'cancelled' || s === 'expired') return fail();
+          if (s !== 'pending' && s !== 'in_progress') return { piStop: 'stop', hasOutput: true, malformed: true, value: empty, wireCostUSD: cost };
+        }
+        const content = await fetchImpl(`${OPENROUTER_BASE_URL}/videos/${id}/content?index=0`, { method: 'GET', headers: auth(), signal });
+        if (!content.ok) return fail();
+        const video = Buffer.from(await content.arrayBuffer());
+        return { piStop: 'stop', hasOutput: video.length > 0, malformed: false, value: video, wireCostUSD: cost };
+      } catch {
+        return fail();
+      }
+    },
+  );
+  return { video: value, attempts, providerMsTotal, backoffMsTotal, spends };
 }

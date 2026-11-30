@@ -150,6 +150,8 @@ export type Err = {
     | 'TRANSCRIPTION_DECLARED_NOT_IN_SCRIPT'
     | 'SPEECH_UNDECLARED'
     | 'SPEECH_DECLARED_NOT_IN_SCRIPT'
+    | 'VIDEO_UNDECLARED'
+    | 'VIDEO_DECLARED_NOT_IN_SCRIPT'
     | 'PRIMITIVE_PROVIDER_UNSUPPORTED'
     | 'MODEL_TYPE_MISMATCH'
   >;
@@ -939,7 +941,7 @@ export function agentMediaOutputErr(label: string, ref: string, catalog: ModelCa
   return {
     ok: false,
     code: 'MODEL_TYPE_MISMATCH',
-    message: `MODEL_TYPE_MISMATCH: agent '${label}' cannot use model '${ref}': its output includes ${media.join(' and ')}, which agent() cannot return${media.includes('audio') ? ' — declare it under meta.params.audio.<label> and call generateAudio() instead' : ''}`,
+    message: `MODEL_TYPE_MISMATCH: agent '${label}' cannot use model '${ref}': its output includes ${media.join(' and ')}, which agent() cannot return — ${media.includes('video') ? 'declare it under meta.params.videos.<label> and call generateVideo() instead' : 'declare it under meta.params.audio.<label> and call generateAudio() instead'}`,
     detail: { param: 'model', agent: label, model: ref, actual: entry?.modelType, required: 'text-output' },
   };
 }

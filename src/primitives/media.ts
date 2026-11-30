@@ -2,12 +2,12 @@
 // OpenRouter-direct primitive (its input checks, its provider call, how its result becomes the
 // script-visible value). Everything else — declaration lookup, refusals, resume replay, budget,
 // slots, pricing, usage records, journal, events — is shared by the handler.
-import type { PrimitiveKind, AudioFile, ImageFile } from '../types.js';
+import type { PrimitiveKind, AudioFile, ImageFile, VideoFile } from '../types.js';
 import type { PrimitiveBlock, PrimitiveName } from './registry.js';
 import type { DirectDeps, FailedSpend } from '../direct-models/call.js';
-import { runAudio, runEmbed, runRerank, runTranscribe, runSpeech } from '../direct-models/call.js';
-import { validateAudioInput, validateEmbedInput, validateRerankInput, validateTranscribeInput, validateSpeechInput } from '../direct-models/inputs.js';
-import { writeAudio, readContainedFile, sniffInputAudio, sniffAudioMime, pcm16ToWav } from '../direct-models/image-files.js';
+import { runAudio, runEmbed, runRerank, runTranscribe, runSpeech, runVideo } from '../direct-models/call.js';
+import { validateAudioInput, validateEmbedInput, validateRerankInput, validateTranscribeInput, validateSpeechInput, validateVideoInput } from '../direct-models/inputs.js';
+import { writeAudio, writeVideo, readContainedFile, sniffInputAudio, sniffAudioMime, sniffMime, pcm16ToWav } from '../direct-models/image-files.js';
 
 /** What every provider call reports back, whatever it produced. */
 export interface MediaRunOutcome {
@@ -45,7 +45,7 @@ export interface MediaPrimitiveImpl<I, O extends MediaRunOutcome, V> {
    *  usable (a `no_output` failure). A throw is a `write` failure. `absDir` is set iff `outDir` is. */
   finish(outcome: O, ctx: { root: string; absDir: string | undefined; label: string; callSeq: number }, input: I): Promise<V | null>;
   /** The files a value carries — verified on resume replay and listed on the ok event. */
-  files?(value: V): ImageFile[] | AudioFile[];
+  files?(value: V): ImageFile[] | AudioFile[] | VideoFile[];
 }
 
 type AudioInput = { prompt: string; outDir: string | undefined; voice?: string; inputAudio?: string; loaded?: { data: Buffer; format: string; sha256: string } };
@@ -152,10 +152,46 @@ export const SPEECH_PRIMITIVE: MediaPrimitiveImpl<SpeechInput, SpeechOutcome, { 
   files: (value) => value.files,
 };
 
+/** generateVideo(): the largest first-frame image accepted. */
+export const MAX_VIDEO_FIRST_FRAME_BYTES = 10 * 1024 * 1024;
+
+type VideoInput = ReturnType<typeof validateVideoInput> & { loaded?: { data: Buffer; mimeType: string; sha256: string } };
+type VideoOutcome = Awaited<ReturnType<typeof runVideo>>;
+
+/** generateVideo(label, { prompt, duration?, resolution?, aspectRatio?, audio?, firstFrame?, outDir? })
+ *  -> { files } — one video clip, typed by its own bytes. */
+export const VIDEO_PRIMITIVE: MediaPrimitiveImpl<VideoInput, VideoOutcome, { files: VideoFile[] }> = {
+  name: 'generateVideo',
+  kind: 'video',
+  block: 'videos',
+  validate: (label, raw) => validateVideoInput(label, raw),
+  outDir: (input) => input.outDir,
+  load: async (input, ctx) => {
+    if (input.firstFrame === undefined) return input;
+    const read = await readContainedFile(ctx.root, input.firstFrame, MAX_VIDEO_FIRST_FRAME_BYTES, sniffMime, `firstFrame ${input.firstFrame}`, 'generateVideo');
+    return { ...input, loaded: { data: read.data, mimeType: read.mimeType, sha256: read.sha256 } };
+  },
+  keyInputs: (input) => ({
+    prompt: input.prompt, duration: input.duration ?? null, resolution: input.resolution ?? null, aspectRatio: input.aspectRatio ?? null,
+    audio: input.audio ?? null, firstFrame: input.loaded?.sha256 ?? null, outDir: input.outDir,
+  }),
+  run: (input, s, deps) => runVideo({
+    model: s.model, prompt: input.prompt, duration: input.duration, resolution: input.resolution, aspectRatio: input.aspectRatio, audio: input.audio,
+    firstFrame: input.loaded !== undefined ? { data: input.loaded.data, mimeType: input.loaded.mimeType } : undefined,
+    timeoutMs: s.timeoutMs, retries: s.retries, runSignal: s.runSignal, label: s.label,
+  }, deps),
+  finish: async (outcome, ctx) => {
+    const written = await writeVideo(ctx.root, ctx.absDir!, ctx.label, ctx.callSeq, outcome.video);
+    return written === null ? null : { files: [written] };
+  },
+  files: (value) => value.files,
+};
+
 /** The primitives reached through the generic `{t:'primitive'}` IPC message, by script name. */
 export const GENERIC_PRIMITIVE_IMPLS: Readonly<Record<string, MediaPrimitiveImpl<any, any, any>>> = {
   embed: EMBED_PRIMITIVE,
   rerank: RERANK_PRIMITIVE,
   transcribe: TRANSCRIBE_PRIMITIVE,
   generateSpeech: SPEECH_PRIMITIVE,
+  generateVideo: VIDEO_PRIMITIVE,
 };

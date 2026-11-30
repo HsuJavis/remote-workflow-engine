@@ -249,6 +249,52 @@ export function validateSpeechInput(label: string, opts: unknown): { text: strin
   return { text, voice, format, instructions, outDir };
 }
 
+/** generateVideo(): bounds and closed vocabularies. */
+export const MAX_VIDEO_PROMPT_BYTES = 8192;
+export const MAX_VIDEO_DURATION_S = 20;
+const VIDEO_RESOLUTIONS = ['360p', '480p', '720p', '1080p'] as const;
+const VIDEO_ASPECT_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const;
+
+/** generateVideo()'s closed `{prompt, duration?, resolution?, aspectRatio?, audio?, firstFrame?, outDir?}`.
+ *  `firstFrame` is a workspace-relative image path (read and sniffed at load). */
+export function validateVideoInput(label: string, opts: unknown): {
+  prompt: string; duration: number | undefined; resolution: string | undefined; aspectRatio: string | undefined;
+  audio: boolean | undefined; firstFrame: string | undefined; outDir: string | undefined;
+} {
+  if (!isPlainObject(opts)) invalid('generateVideo', label, 'opts', 'must be an object');
+  assertClosedKeys(label, 'generateVideo', opts, ['prompt', 'duration', 'resolution', 'aspectRatio', 'audio', 'firstFrame', 'outDir']);
+  const prompt = opts['prompt'];
+  if (typeof prompt !== 'string' || prompt.length === 0) invalid('generateVideo', label, 'prompt', 'must be a non-empty string');
+  if (Buffer.byteLength(prompt) > MAX_VIDEO_PROMPT_BYTES) invalid('generateVideo', label, 'prompt', `exceeds ${MAX_VIDEO_PROMPT_BYTES} bytes`);
+  const duration = opts['duration'];
+  if (duration !== undefined && (typeof duration !== 'number' || !Number.isInteger(duration) || duration < 1 || duration > MAX_VIDEO_DURATION_S)) invalid('generateVideo', label, 'duration', `must be an integer number of seconds from 1 to ${MAX_VIDEO_DURATION_S}`);
+  const resolution = opts['resolution'];
+  if (resolution !== undefined && !(VIDEO_RESOLUTIONS as readonly unknown[]).includes(resolution)) invalid('generateVideo', label, 'resolution', `must be one of ${VIDEO_RESOLUTIONS.join(', ')}`);
+  const aspectRatio = opts['aspectRatio'];
+  if (aspectRatio !== undefined && !(VIDEO_ASPECT_RATIOS as readonly unknown[]).includes(aspectRatio)) invalid('generateVideo', label, 'aspectRatio', `must be one of ${VIDEO_ASPECT_RATIOS.join(', ')}`);
+  const audio = opts['audio'];
+  if (audio !== undefined && typeof audio !== 'boolean') invalid('generateVideo', label, 'audio', 'must be true or false');
+  const firstFrame = opts['firstFrame'];
+  if (firstFrame !== undefined && (typeof firstFrame !== 'string' || firstFrame.length === 0 || Buffer.byteLength(firstFrame) > MAX_OUTDIR_BYTES)) invalid('generateVideo', label, 'firstFrame', 'must be a non-empty workspace-relative path');
+  const outDirRaw = opts['outDir'];
+  let outDir: string | undefined;
+  if (outDirRaw !== undefined) {
+    if (typeof outDirRaw !== 'string' || outDirRaw.length === 0) invalid('generateVideo', label, 'outDir', 'must be a non-empty string');
+    if (Buffer.byteLength(outDirRaw) > MAX_OUTDIR_BYTES) invalid('generateVideo', label, 'outDir', `exceeds ${MAX_OUTDIR_BYTES} bytes`);
+    assertOutDirContained(outDirRaw, 'generateVideo');
+    outDir = outDirRaw;
+  }
+  return {
+    prompt,
+    duration: duration as number | undefined,
+    resolution: resolution as string | undefined,
+    aspectRatio: aspectRatio as string | undefined,
+    audio: audio as boolean | undefined,
+    firstFrame: firstFrame as string | undefined,
+    outDir,
+  };
+}
+
 /** Rejects (IMAGE_PATH_REFUSED, reason 'escape') any outDir that could resolve outside the
  *  workspace — checked on the RAW string (never `path.normalize`d first: `normalize('a/../b')`
  *  collapses to `'b'`, which would silently hide the escape). A lone `'.'` segment (anywhere,

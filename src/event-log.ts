@@ -3,7 +3,7 @@
 // run-manager.ts) share one audited path. The union is closed on purpose: exactly the four kinds
 // v36 emits; a v37 kind is a v37 edit.
 import { redact, type SecretValueProvider } from './secret-resolver.js';
-import type { PrimitiveKind, DecideAnswer, ImageFile, AudioFile, Tokens } from './types.js';
+import type { PrimitiveKind, DecideAnswer, ImageFile, AudioFile, VideoFile, Tokens } from './types.js';
 
 export type AuditActor = { id: string | null; bypass: boolean; idSource: 'authenticated' | 'claimed' | 'none' };
 
@@ -76,7 +76,7 @@ export type EngineEvent =
       outcome: 'ok' | 'retry' | 'failed' | 'refused'; reason?: AttemptReason; status?: number;
       errorCode?: string; providerMs?: number; backoffMs?: number;
       engineMs?: number; costUSD?: number | null; costSource?: 'reported' | 'estimated' | 'absent';
-      tokens?: Tokens; answers?: Record<string, DecideAnswer>; files?: ImageFile[] | AudioFile[]; droppedImages?: number };
+      tokens?: Tokens; answers?: Record<string, DecideAnswer>; files?: ImageFile[] | AudioFile[] | VideoFile[]; droppedImages?: number };
 
 /** v40 (DES-264, TASK-260): why a `primitive.call` attempt did not reach `ok` — carried only on
  *  `retry`/`failed` outcomes. `write`: generateImage()'s/generateAudio()'s post-provider file write failed.

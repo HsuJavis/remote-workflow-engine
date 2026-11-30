@@ -240,6 +240,8 @@ export const ERROR_CATALOG = {
   TRANSCRIPTION_DECLARED_NOT_IN_SCRIPT: { see: 'workflow_authoring_guide', hint: 'params.transcriptions declares a label no transcribe() call in the script uses' },
   SPEECH_UNDECLARED: { see: 'workflow_authoring_guide', hint: 'a script generateSpeech() label has no params.speech.<label> declaration' },
   SPEECH_DECLARED_NOT_IN_SCRIPT: { see: 'workflow_authoring_guide', hint: 'params.speech declares a label no generateSpeech() call in the script uses' },
+  VIDEO_UNDECLARED: { see: 'workflow_authoring_guide', hint: 'a script generateVideo() label has no params.videos.<label> declaration' },
+  VIDEO_DECLARED_NOT_IN_SCRIPT: { see: 'workflow_authoring_guide', hint: 'params.videos declares a label no generateVideo() call in the script uses' },
   // v40 (DES-270, ADR-095, TASK-267): registration-time model/catalog checks for decide()/generateImage().
   // v40 Gate 6 delta (OD-1): generateImage()'s own requirement restated as "output modalities
   // include image" (checkPrimitiveModelType's real, `modalitiesOut`-based check), not the retired
