@@ -231,6 +231,8 @@ export const ERROR_CATALOG = {
   // #169: generateAudio() — the same declared-vs-used pair over params.audio.
   AUDIO_UNDECLARED: { see: 'workflow_authoring_guide', hint: 'a script generateAudio() label has no params.audio.<label> declaration' },
   AUDIO_DECLARED_NOT_IN_SCRIPT: { see: 'workflow_authoring_guide', hint: 'params.audio declares a label no generateAudio() call in the script uses' },
+  EMBEDDING_UNDECLARED: { see: 'workflow_authoring_guide', hint: 'a script embed() label has no params.embeddings.<label> declaration' },
+  EMBEDDING_DECLARED_NOT_IN_SCRIPT: { see: 'workflow_authoring_guide', hint: 'params.embeddings declares a label no embed() call in the script uses' },
   // v40 (DES-270, ADR-095, TASK-267): registration-time model/catalog checks for decide()/generateImage().
   // v40 Gate 6 delta (OD-1): generateImage()'s own requirement restated as "output modalities
   // include image" (checkPrimitiveModelType's real, `modalitiesOut`-based check), not the retired

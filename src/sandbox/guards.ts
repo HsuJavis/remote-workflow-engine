@@ -98,6 +98,8 @@ export interface SandboxApi {
   generateImage?(label: string, opts?: unknown): Promise<unknown>;
   /** #169: generateAudio() — same marshalling as generateImage() (`{t:'audio'}`). */
   generateAudio?(label: string, opts?: unknown): Promise<unknown>;
+  /** Every primitive in GENERIC_PRIMITIVES — marshalled as one `{t:'primitive', name}` message. */
+  callPrimitive?(name: string, label: string, opts?: unknown): Promise<unknown>;
   /** Optional: forwards phase(title) calls to the parent for observability (DES-006/DES-008). */
   phase?(title: string): void;
 }
@@ -113,7 +115,11 @@ const MAX_ITEMS = 4096;
 // v40 (DES-272, ARCH-186, TASK-269): `decide`/`generateImage` join the exposed globals — the two
 // engine-owned primitives alongside `agent`.
 // #169: `generateAudio` joins them, the audio counterpart of `generateImage`.
-export const SANDBOX_GLOBALS = ['agent', 'decide', 'generateImage', 'generateAudio', 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', 'workflow', 'Date', 'Math', 'Intl'] as const;
+/** The primitives after generateAudio(), each a `(label, opts)` global calling `api.callPrimitive`.
+ *  Must equal the registry's (src/primitives/registry.ts) rows after generateAudio — pinned by
+ *  tests/unit/primitive-registry.test.ts, since this file cannot import the registry. */
+export const GENERIC_PRIMITIVES = ['embed'] as const;
+export const SANDBOX_GLOBALS = ['agent', 'decide', 'generateImage', 'generateAudio', ...GENERIC_PRIMITIVES, 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', 'workflow', 'Date', 'Math', 'Intl'] as const;
 
 /** One of the three calls `guardedDate`/`guardedMath` above refuse, plus the guide-facing reasoning
  *  DES-187 asks for: WHY it is refused (the resume-replay hazard both guards share) and INSTEAD
@@ -706,6 +712,23 @@ function makeGenerateAudio(api: SandboxApi, CtxError: ErrorConstructor, reRealm:
     );
 }
 
+/** One GENERIC_PRIMITIVES global — the same template as `makeGenerateAudio`. */
+function makePrimitive(name: string, api: SandboxApi, CtxError: ErrorConstructor, reRealm: (value: unknown) => unknown, CtxPromise: PromiseConstructor) {
+  return (label: string, opts?: unknown): Promise<unknown> =>
+    toCtxPromise(
+      CtxPromise,
+      (async () => {
+        try {
+          if (!api.callPrimitive) throw new Error(`${name}() is not available here`);
+          const raw = await api.callPrimitive(name, label, opts);
+          return reRealm(raw);
+        } catch (err) {
+          throw sanitizeThrownError(CtxError, err);
+        }
+      })(),
+    );
+}
+
 /** #157 B1: rebuilds the script-visible `budget` object natively in `CtxObject`'s realm. `spent`/
  *  `remaining`/`tokens` stay LIVE closures over the real `api.budget` (so mid-script accounting
  *  updates are still observed exactly as before — this is NOT a one-time snapshot), each with its
@@ -840,6 +863,7 @@ export async function evaluateScript(script: string, api: SandboxApi): Promise<S
     decide: wrap(decideFn),
     generateImage: wrap(generateImageFn),
     generateAudio: wrap(generateAudioFn),
+    ...Object.fromEntries(GENERIC_PRIMITIVES.map((name) => [name, wrap(makePrimitive(name, api, CtxError, reRealm, CtxPromise))])),
     parallel: wrap(parallelFn),
     pipeline: wrap(pipelineFn),
     phase: wrap(phaseFn),

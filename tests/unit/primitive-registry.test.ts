@@ -2,7 +2,9 @@
 // inline lists must name exactly the same primitives.
 import { describe, it, expect } from 'vitest';
 import { PRIMITIVES, PRIMITIVE_NAMES, PRIMITIVE_BLOCKS } from '../../src/primitives/registry.js';
-import { SANDBOX_GLOBALS } from '../../src/sandbox/guards.js';
+import { SANDBOX_GLOBALS, GENERIC_PRIMITIVES } from '../../src/sandbox/guards.js';
+import { GENERIC_PRIMITIVE_IMPLS } from '../../src/primitives/media.js';
+import { checkPrimitiveModelType } from '../../src/providers.js';
 import { scanPrimitiveCalls } from '../../src/workflow-meta.js';
 import { parseParamContract, validateUserOverrides } from '../../src/params/contract.js';
 
@@ -15,6 +17,22 @@ describe('primitive registry', () => {
 
   it('every primitive is a sandbox global (guards.ts keeps its own inline list)', () => {
     for (const name of PRIMITIVE_NAMES) expect(SANDBOX_GLOBALS as readonly string[]).toContain(name);
+  });
+
+  it('the sandbox generic list and the implementation table name every primitive after generateAudio', () => {
+    const after = PRIMITIVE_NAMES.slice(PRIMITIVE_NAMES.indexOf('generateAudio') + 1);
+    expect([...GENERIC_PRIMITIVES]).toEqual(after);
+    expect(Object.keys(GENERIC_PRIMITIVE_IMPLS)).toEqual(after);
+    for (const name of after) {
+      const p = PRIMITIVES.find((x) => x.name === name)!;
+      expect(GENERIC_PRIMITIVE_IMPLS[name]).toMatchObject({ name, kind: p.kind, block: p.block });
+    }
+  });
+
+  it('embedding rule: catalogued output must include embeddings', () => {
+    const row = (out: string[]) => ({ modelType: 'embedding' as const, modelTypeSource: 'openrouter-modalities' as const, modalitiesOut: out });
+    expect(checkPrimitiveModelType('embedding', 'v', 'openrouter/a/b', row(['embeddings']), true)).toEqual({ ok: true });
+    expect(checkPrimitiveModelType('embedding', 'v', 'openrouter/a/b', { ...row(['text']), modelType: 'chat' }, true)).toMatchObject({ ok: false, required: 'embeddings-output' });
   });
 
   it.each(PRIMITIVES.map((p) => [p.name, p] as const))('%s: scanned, declared<=>used, overridable', (_name, p) => {

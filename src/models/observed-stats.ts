@@ -74,6 +74,8 @@
 //    codebase, verified by reading `model-probe.ts`).
 //  - Privacy: `CallStats`/`ObservedForRef` carry only aggregate numbers + a settle timestamp — never
 //    a runId, agentId, principal, or prompt text (see the privacy test).
+import { PRIMITIVE_KINDS } from '../primitives/registry.js';
+import type { PrimitiveKind } from '../types.js';
 import type { Clock } from '../clock.js';
 import type { TranscriptEvent } from '../types.js';
 import { deriveAgentRecords } from '../run-store.js';
@@ -107,6 +109,8 @@ export interface ObservedForRef {
   image?: CallStats | null;
   /** #169: generateAudio() calls — their own bucket, same rules as `image`. */
   audio?: CallStats | null;
+  /** embed() calls. */
+  embed?: CallStats | null;
   probeLatencyMs?: number | null;
 }
 
@@ -126,11 +130,16 @@ export interface ObservedStatsSource {
 /** One settled agent call, reduced to exactly what the aggregation needs — deliberately NOT
  *  carrying agentId/runId/principal/prompt (privacy: aggregate-only, structurally, not by
  *  convention). */
+/** Every bucket a settled call can land in: agent() prose/tools, then one per primitive kind. */
+type StatKind = 'prose' | 'tools' | PrimitiveKind;
+const STAT_KINDS: readonly StatKind[] = ['prose', 'tools', ...PRIMITIVE_KINDS];
+const NO_STATS = Object.fromEntries(STAT_KINDS.map((k) => [k, null])) as unknown as Record<StatKind, null>;
+
 export interface AgentCallFact {
   ref: string;
   /** v40 (DES-273, TASK-270): 'decide'/'image' — a decide()/generateImage() call, read off the
    *  record's own `kind` (never derived from a harness descriptor, which a primitive never has). */
-  kind: 'prose' | 'tools' | 'decide' | 'image' | 'audio';
+  kind: StatKind;
   success: boolean;
   startedAt: string;
   endedAt: string;
@@ -244,21 +253,15 @@ export function computeStats(facts: AgentCallFact[]): CallStats {
  *  bucket (`null` for an empty one). This is the O(n log n) step the performance budget (10k facts
  *  under 200ms) is about — everything above it (file reads) is TTL-cached, not re-run per call. */
 export function aggregateFacts(facts: AgentCallFact[]): Map<string, RefBucket> {
-  const byRef = new Map<string, { prose: AgentCallFact[]; tools: AgentCallFact[]; decide: AgentCallFact[]; image: AgentCallFact[]; audio: AgentCallFact[] }>();
+  const byRef = new Map<string, Record<StatKind, AgentCallFact[]>>();
   for (const f of facts) {
     let bucket = byRef.get(f.ref);
-    if (!bucket) { bucket = { prose: [], tools: [], decide: [], image: [], audio: [] }; byRef.set(f.ref, bucket); }
+    if (!bucket) { bucket = Object.fromEntries(STAT_KINDS.map((k) => [k, []])) as unknown as Record<StatKind, AgentCallFact[]>; byRef.set(f.ref, bucket); }
     bucket[f.kind].push(f);
   }
   const out = new Map<string, RefBucket>();
   for (const [ref, bucket] of byRef) {
-    out.set(ref, {
-      prose: bucket.prose.length > 0 ? computeStats(bucket.prose) : null,
-      tools: bucket.tools.length > 0 ? computeStats(bucket.tools) : null,
-      decide: bucket.decide.length > 0 ? computeStats(bucket.decide) : null,
-      image: bucket.image.length > 0 ? computeStats(bucket.image) : null,
-      audio: bucket.audio.length > 0 ? computeStats(bucket.audio) : null,
-    });
+    out.set(ref, Object.fromEntries(STAT_KINDS.map((k) => [k, bucket[k].length > 0 ? computeStats(bucket[k]) : null])) as unknown as RefBucket);
   }
   return out;
 }
@@ -287,7 +290,7 @@ export function aggregateFacts(facts: AgentCallFact[]): Map<string, RefBucket> {
 /** v40 (DES-273): the per-ref bucket shape shared by `aggregateFacts`'s return map, this class's
  *  cache, and `_fromBucket`'s parameter — named once so the 'decide'/'image' widening lives in one
  *  place. */
-type RefBucket = { prose: CallStats | null; tools: CallStats | null; decide: CallStats | null; image: CallStats | null; audio: CallStats | null };
+type RefBucket = Record<StatKind, CallStats | null>;
 
 export class RunStoreObservedStats implements ObservedStatsProvider {
   private _cache: { builtAt: number; byRef: Map<string, RefBucket> } | undefined;
@@ -335,18 +338,18 @@ export class RunStoreObservedStats implements ObservedStatsProvider {
    *  itself) so `getAll()` can snapshot the map once and stay internally consistent even if the TTL
    *  expires mid-iteration (see `getAll()`'s own comment). */
   private _fromBucket(ref: string, bucket: RefBucket | undefined): ObservedForRef {
-    if (bucket && (bucket.prose !== null || bucket.tools !== null || bucket.decide !== null || bucket.image !== null || bucket.audio !== null)) {
-      return { window: '30d', source: 'runs', prose: bucket.prose, tools: bucket.tools, decide: bucket.decide, image: bucket.image, audio: bucket.audio };
+    if (bucket && STAT_KINDS.some((k) => bucket[k] !== null)) {
+      return { window: '30d', source: 'runs', ...bucket };
     }
     const parsed = parseModelRef(ref);
     const probe = parsed ? this._deps.probes.get(parsed.provider, parsed.model) : undefined;
     if (probe) {
       return {
-        window: '30d', source: 'probe', prose: null, tools: null, decide: null, image: null, audio: null,
+        window: '30d', source: 'probe', ...NO_STATS,
         probeLatencyMs: Math.round((probe.latencyMs.prose + probe.latencyMs.tools) / 2),
       };
     }
-    return { window: '30d', source: 'none', prose: null, tools: null, decide: null, image: null, audio: null };
+    return { window: '30d', source: 'none', ...NO_STATS };
   }
 
   get(ref: string): ObservedForRef {

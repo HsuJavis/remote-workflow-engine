@@ -11,6 +11,9 @@ export type ChildMsg =
   | { t: 'image';    runId: string; callSeq: number; label: string; prompt: unknown; inputImages?: unknown; outDir?: unknown }
   // #169: generateAudio() — same reply path as 'image'.
   | { t: 'audio';    runId: string; callSeq: number; label: string; prompt: unknown; outDir?: unknown }
+  // every later primitive (sandbox GENERIC_PRIMITIVES): one message, the options object passed whole
+  // and checked by the primitive's own closed-key validation on the parent side.
+  | { t: 'primitive'; runId: string; callSeq: number; name: string; label: string; opts: unknown }
   | { t: 'workflow'; runId: string; callSeq: number; ref: string | { scriptPath: string }; args: unknown }
   | { t: 'phase';    runId: string; title: string }
   | { t: 'log';      runId: string; message: string }

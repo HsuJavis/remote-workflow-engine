@@ -186,7 +186,7 @@ export function parseMetaParams(
   // v40 (DES-271, ARCH-188/189, TASK-268): the script's own decide()/generateImage() labels, same
   // role for `decisions`/`images` that `labels` (above) plays for `agents`.
   const primitives = scanPrimitiveCalls(script);
-  const primitiveLabels = { decide: primitives.decide, generateImage: primitives.generateImage, generateAudio: primitives.generateAudio };
+  const primitiveLabels = Object.fromEntries(PRIMITIVES.map((p) => [p.name, primitives[p.name]])) as unknown as PrimitiveLabels;
   const m = checkMeta(script);
   if (!m.found || !m.pureLiteral || m.objectText === undefined) {
     return parseParamContract(undefined, labels, catalog, primitiveLabels);

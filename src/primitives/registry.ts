@@ -20,16 +20,20 @@ export interface PrimitiveDescriptor {
   dataKeys: readonly string[];
   /** Which rule `checkPrimitiveModelType` (providers.ts) applies to its declared model. */
   typeCheck: PrimitiveTypeCheck;
+  /** Priced from the wire's own `usage.cost` only — its catalog rates are not a usable price (the
+   *  catalog shows 0, or a unit that is not per token). An attempt with no wire cost is unpriced. */
+  wireCostOnly: boolean;
 }
 
 /** The model-type rules `checkPrimitiveModelType` knows, besides `'agent'`. */
-export type PrimitiveTypeCheck = 'decision' | 'image' | 'audio';
+export type PrimitiveTypeCheck = 'decision' | 'image' | 'audio' | 'embedding';
 
 /** Order matters: registration reports the first problem in this order. */
 export const PRIMITIVES = [
-  { name: 'decide', kind: 'decide', block: 'decisions', codePrefix: 'DECISION', dataKeys: ['state', 'questions'], typeCheck: 'decision' },
-  { name: 'generateImage', kind: 'image', block: 'images', codePrefix: 'IMAGE', dataKeys: ['prompt', 'inputImages', 'outDir'], typeCheck: 'image' },
-  { name: 'generateAudio', kind: 'audio', block: 'audio', codePrefix: 'AUDIO', dataKeys: ['prompt', 'outDir'], typeCheck: 'audio' },
+  { name: 'decide', kind: 'decide', block: 'decisions', codePrefix: 'DECISION', dataKeys: ['state', 'questions'], typeCheck: 'decision', wireCostOnly: false },
+  { name: 'generateImage', kind: 'image', block: 'images', codePrefix: 'IMAGE', dataKeys: ['prompt', 'inputImages', 'outDir'], typeCheck: 'image', wireCostOnly: false },
+  { name: 'generateAudio', kind: 'audio', block: 'audio', codePrefix: 'AUDIO', dataKeys: ['prompt', 'outDir'], typeCheck: 'audio', wireCostOnly: true },
+  { name: 'embed', kind: 'embed', block: 'embeddings', codePrefix: 'EMBEDDING', dataKeys: ['input'], typeCheck: 'embedding', wireCostOnly: true },
 ] as const satisfies readonly PrimitiveDescriptor[];
 
 export type PrimitiveName = (typeof PRIMITIVES)[number]['name'];
@@ -37,6 +41,8 @@ export type PrimitiveBlock = (typeof PRIMITIVES)[number]['block'];
 
 export const PRIMITIVE_NAMES: readonly PrimitiveName[] = PRIMITIVES.map((p) => p.name);
 export const PRIMITIVE_BLOCKS: readonly PrimitiveBlock[] = PRIMITIVES.map((p) => p.block);
+
+export const PRIMITIVE_KINDS: readonly PrimitiveKind[] = PRIMITIVES.map((p) => p.kind);
 
 export function primitiveByName(name: string): (typeof PRIMITIVES)[number] | undefined {
   return PRIMITIVES.find((p) => p.name === name);
