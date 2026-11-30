@@ -141,6 +141,8 @@ export const EXAMPLE_RERANK_MODEL = 'openrouter/cohere/rerank-v3.5';
 export const EXAMPLE_TRANSCRIBE_MODEL = 'openrouter/openai/whisper-large-v3-turbo';
 /** generateSpeech()'s example ref — a speech-output (TTS) model (output ["speech"]) on OpenRouter. */
 export const EXAMPLE_SPEECH_MODEL = 'openrouter/hexgrad/kokoro-82m';
+/** generateVideo()'s example ref — a video-output model (output ["video"]) on OpenRouter. */
+export const EXAMPLE_VIDEO_MODEL = 'openrouter/tbc/mischief-1';
 
 /** issue #154 B4 + #153 L2: picks the example model ref for the harness actually in scope at render
  *  time — `undefined` (the static `docs/AUTHORING.md`, built once before any host boots, same "can't
@@ -929,8 +931,8 @@ function decideImageSectionBody(): string {
       'loop (no tools, no conversation turns) — a yes/no or structured judgment (`decide`), an ' +
       'image from a prompt and optional input images (`generateImage`), an audio clip from a ' +
       'prompt (`generateAudio`), embedding vectors for texts (`embed`), documents ranked against ' +
-      'a query (`rerank`), the text of an audio file (`transcribe`), or text read aloud ' +
-      '(`generateSpeech`):\n\n' +
+      'a query (`rerank`), the text of an audio file (`transcribe`), text read aloud ' +
+      '(`generateSpeech`), or a video clip (`generateVideo`):\n\n' +
       "- `await decide(label, { state, questions })` → `{ answers }` — `state` is a plain JSON object " +
       "(your context); `questions` is `{ <id>: { type: 'bool'|'choice'|'score', instructions, criteria } }` " +
       "(bool: `criteria: {true, false}`; choice: `criteria` a map of option -> description; score: " +
@@ -980,10 +982,22 @@ function decideImageSectionBody(): string {
       "`{ path, mimeType, bytes, sha256 }` under `outDir` (default `'generated'`), typed by its own " +
       "bytes. The model must be a speech model (models_list `modelType:'tts'`). The provider reports " +
       'no cost for this call, so it counts in `unpricedCalls` (and `budgetEnforceable.usd` turns ' +
-      'false), never as $0.\n\n' +
+      'false), never as $0.\n' +
+      "- `await generateVideo(label, { prompt, duration?, resolution?, aspectRatio?, audio?, firstFrame?, outDir? })` " +
+      "→ `{ files }` — a video job: the engine submits it, checks its status every 10 s and " +
+      "downloads the clip when it completes, all within the label's `timeoutMs` (give it minutes, " +
+      "e.g. `600000`). `duration` is whole seconds (1–20), `resolution` one of `'360p'`/`'480p'`/" +
+      "`'720p'`/`'1080p'`, `aspectRatio` one of `'16:9'`/`'9:16'`/`'1:1'`/`'4:3'`/`'3:4'`/`'21:9'`, " +
+      "`audio` asks for a soundtrack, `firstFrame` a workspace-relative image the clip starts from; " +
+      "each one the model does not support is the provider's own error. `files` is exactly one " +
+      "`{ path, mimeType, bytes, sha256 }` (`.mp4`/`.mov`/`.webm`, typed by its own bytes) under " +
+      "`outDir` (default `'generated'`). A job that fails, is cancelled or expires is a failed " +
+      'attempt. If the run is suspended while a job is running, resume submits it again (and it ' +
+      "is paid again). The model must be a video model (models_list `modelType:'video-gen'`). Each " +
+      "call is charged the cost the completed job reports.\n\n" +
       'Each needs its OWN declaration block — `meta.params.decisions.<label>` for `decide()`, ' +
       '`meta.params.images.<label>` for `generateImage()`, `meta.params.audio.<label>` for ' +
-      '`generateAudio()`, `meta.params.embeddings.<label>` for `embed()`, `meta.params.rerank.<label>` for `rerank()`, `meta.params.transcriptions.<label>` for `transcribe()`, `meta.params.speech.<label>` for `generateSpeech()` — the SAME "no implicit engine default" ' +
+      '`generateAudio()`, `meta.params.embeddings.<label>` for `embed()`, `meta.params.rerank.<label>` for `rerank()`, `meta.params.transcriptions.<label>` for `transcribe()`, `meta.params.speech.<label>` for `generateSpeech()`, `meta.params.videos.<label>` for `generateVideo()` — the SAME "no implicit engine default" ' +
       "shape as `meta.params.agents.<label>`: `model`/`timeoutMs`/`retries` all REQUIRED with a " +
       '`.default` (no `effort`; none of them takes one):\n\n' +
       '```js\n' +
@@ -995,37 +1009,38 @@ function decideImageSectionBody(): string {
       `  rerank: { rank: { model: { type: 'string', default: '${EXAMPLE_RERANK_MODEL}' }, timeoutMs: { type: 'number', default: 30000 }, retries: { type: 'number', default: 1 } } },\n` +
       `  transcriptions: { notes: { model: { type: 'string', default: '${EXAMPLE_TRANSCRIBE_MODEL}' }, timeoutMs: { type: 'number', default: 120000 }, retries: { type: 'number', default: 1 } } },\n` +
       `  speech: { narration: { model: { type: 'string', default: '${EXAMPLE_SPEECH_MODEL}' }, timeoutMs: { type: 'number', default: 120000 }, retries: { type: 'number', default: 0 } } },\n` +
+      `  videos: { clip: { model: { type: 'string', default: '${EXAMPLE_VIDEO_MODEL}' }, timeoutMs: { type: 'number', default: 600000 }, retries: { type: 'number', default: 0 } } },\n` +
       '}\n' +
       '```\n\n' +
       // declared<=>used + provider gate.
-      'Every `decide()`/`generateImage()`/`generateAudio()`/`embed()`/`rerank()`/`transcribe()`/`generateSpeech()` label must have a matching ' +
-      '`decisions`/`images`/`audio`/`embeddings`/`rerank`/`transcriptions`/`speech` entry and ' +
+      'Every `decide()`/`generateImage()`/`generateAudio()`/`embed()`/`rerank()`/`transcribe()`/`generateSpeech()`/`generateVideo()` label must have a matching ' +
+      '`decisions`/`images`/`audio`/`embeddings`/`rerank`/`transcriptions`/`speech`/`videos` entry and ' +
       'vice versa, the SAME shape as `agents`. `retries` is an integer ' +
       `0..${MAX_PRIMITIVE_RETRIES} (declared and any run override). The codes:\n\n` +
-      "- `DECISION_UNDECLARED`/`IMAGE_UNDECLARED`/`AUDIO_UNDECLARED`/`EMBEDDING_UNDECLARED`/`RERANK_UNDECLARED`/`TRANSCRIPTION_UNDECLARED`/`SPEECH_UNDECLARED` — a primitive " +
+      "- `DECISION_UNDECLARED`/`IMAGE_UNDECLARED`/`AUDIO_UNDECLARED`/`EMBEDDING_UNDECLARED`/`RERANK_UNDECLARED`/`TRANSCRIPTION_UNDECLARED`/`SPEECH_UNDECLARED`/`VIDEO_UNDECLARED` — a primitive " +
       "call uses a label with no entry in its block → fix: add " +
       '`meta.params.<block>.<label>`.\n' +
-      "- `DECISION_DECLARED_NOT_IN_SCRIPT`/`IMAGE_DECLARED_NOT_IN_SCRIPT`/`AUDIO_DECLARED_NOT_IN_SCRIPT`/`EMBEDDING_DECLARED_NOT_IN_SCRIPT`/`RERANK_DECLARED_NOT_IN_SCRIPT`/`TRANSCRIPTION_DECLARED_NOT_IN_SCRIPT`/`SPEECH_DECLARED_NOT_IN_SCRIPT` — a declared label is never " +
+      "- `DECISION_DECLARED_NOT_IN_SCRIPT`/`IMAGE_DECLARED_NOT_IN_SCRIPT`/`AUDIO_DECLARED_NOT_IN_SCRIPT`/`EMBEDDING_DECLARED_NOT_IN_SCRIPT`/`RERANK_DECLARED_NOT_IN_SCRIPT`/`TRANSCRIPTION_DECLARED_NOT_IN_SCRIPT`/`SPEECH_DECLARED_NOT_IN_SCRIPT`/`VIDEO_DECLARED_NOT_IN_SCRIPT` — a declared label is never " +
       'called → fix: call it, or delete the declaration.\n' +
       "- `PRIMITIVE_PROVIDER_UNSUPPORTED` — `model.default` does not start `openrouter/` (these " +
       'primitives only ever dispatch through the openrouter gateway, under either ' +
       '`gateway:"sdk"` or `gateway:"pi"`) → fix: use an `openrouter/<model-id>` ref.\n' +
       "- `PRIMITIVE_INPUT_INVALID` — AT DISPATCH: the call's own options object carries an " +
       "unrecognized key (`decide()` accepts only `state`/`questions`; `generateImage()` only " +
-      "`prompt`/`inputImages`/`outDir`; `generateAudio()` only `prompt`/`voice`/`inputAudio`/`outDir`; `embed()` only `input`; `rerank()` only `query`/`documents`/`topN`; `transcribe()` only `audio`/`language`/`prompt`; `generateSpeech()` only `text`/`voice`/`format`/`instructions`/`outDir` — a literal `model`/`timeoutMs`/`retries` there is this " +
+      "`prompt`/`inputImages`/`outDir`; `generateAudio()` only `prompt`/`voice`/`inputAudio`/`outDir`; `embed()` only `input`; `rerank()` only `query`/`documents`/`topN`; `transcribe()` only `audio`/`language`/`prompt`; `generateSpeech()` only `text`/`voice`/`format`/`instructions`/`outDir`; `generateVideo()` only `prompt`/`duration`/`resolution`/`aspectRatio`/`audio`/`firstFrame`/`outDir` — a literal `model`/`timeoutMs`/`retries` there is this " +
       "error, not a registration-time one) or a malformed `state`/`questions`/`prompt`/" +
-      "`inputImages`/`outDir`/`input`/`query`/`documents`/`topN`/`audio`/`language`/`text`/`voice`/`format` shape → fix: move `model`/`timeoutMs`/`retries` to the label's " +
+      "`inputImages`/`outDir`/`input`/`query`/`documents`/`topN`/`audio`/`language`/`text`/`voice`/`format`/`duration`/`resolution`/`aspectRatio`/`firstFrame` shape → fix: move `model`/`timeoutMs`/`retries` to the label's " +
       'declaration; fix the argument shape.\n' +
-      "- `IMAGE_PATH_REFUSED` — an `inputImages` entry, a `transcribe()` `audio` or `generateAudio()` `inputAudio` file, or a `generateImage()`/`generateAudio()`/`generateSpeech()` `outDir` resolves outside the run/asset " +
+      "- `IMAGE_PATH_REFUSED` — an `inputImages` entry, a `transcribe()` `audio`, `generateAudio()` `inputAudio` or `generateVideo()` `firstFrame` file, or a `generateImage()`/`generateAudio()`/`generateSpeech()`/`generateVideo()` `outDir` resolves outside the run/asset " +
       'workspace, or is not a plain regular file of an accepted type/size → fix: use a workspace-' +
       'relative path to a real file of an accepted type and size.\n' +
       "- `MODEL_TYPE_MISMATCH` — the declared model IS verifiable against a live catalog but is " +
       "catalogued the wrong way for the primitive (`decide()` needs `modelType:'decision'`; " +
       "`generateImage()` needs a model whose output modalities include `'image'`, e.g. a " +
       "`modelType:'chat'` image-and-text model, not only a dedicated `'image-gen'` one; " +
-      "`generateAudio()` needs output modalities including `'audio'`; `embed()` needs `'embeddings'`; `rerank()` needs `'rerank'`; `transcribe()` needs `'transcription'`; `generateSpeech()` needs `'speech'`; `agent()` refuses a model " +
+      "`generateAudio()` needs output modalities including `'audio'`; `embed()` needs `'embeddings'`; `rerank()` needs `'rerank'`; `transcribe()` needs `'transcription'`; `generateSpeech()` needs `'speech'`; `generateVideo()` needs `'video'`; `agent()` refuses a model " +
       "whose output modalities include `'audio'` or `'video'` — use `generateAudio()` for an " +
-      'audio-output model) → fix: pick a model models_list reports with the right modelType/output ' +
+      'audio-output model, `generateVideo()` for a video one) → fix: pick a model models_list reports with the right modelType/output ' +
       'modalities, or move the label to the primitive that matches its output.\n' +
       '- `MODEL_TYPE_UNVERIFIED` (a non-fatal registration warning, not a refusal) — the catalog ' +
       'could not verify the declared model (unknown, or an id-heuristic guess) — same "warn, never ' +
@@ -1033,7 +1048,7 @@ function decideImageSectionBody(): string {
       'warning already has → fix: none required; double-check the id against models_list if unsure.\n' +
       '- `PRICE_UNKNOWN` — a USD budget is armed and the declared `decide()`/`generateImage()` model ' +
       'has no catalogued price → fix: arm a token budget instead, or pick a priced model. ' +
-      "`generateAudio()`/`embed()`/`rerank()`/`transcribe()`/`generateSpeech()` are never refused this way: each call is " +
+      "`generateAudio()`/`embed()`/`rerank()`/`transcribe()`/`generateSpeech()`/`generateVideo()` are never refused this way: each call is " +
       "charged the provider's own reported cost; a call whose cost the provider did not report " +
       'counts in `unpricedCalls` (and `budgetEnforceable.usd` turns false), never as $0. A USD budget ' +
       'still stops new calls of either once the run has reached it.\n' +

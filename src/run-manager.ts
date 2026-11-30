@@ -32,7 +32,7 @@ import { HardenedSeedRefFetcher } from './seedref-fetcher.js';
 const SEEDREF_TIMEOUT_MS = 30_000;
 const SEEDREF_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 const SEEDREF_MAX_FILE_BYTES = 10 * 1024 * 1024;
-import type { RunSpec, RunStatusView, RunStatus, CallKey, AgentOpts, JournalEntry, PhaseView, AgentRecord, WorkflowNodeView, ManifestEntry, EngineWarning, PriceBook, Tokens, RunUsage, RunSummary, AgentFailureSummary, AgentWarningSummary, RunListFilter, DecideAnswer, ImageFile, AudioFile, PrimitiveKind } from './types.js';
+import type { RunSpec, RunStatusView, RunStatus, CallKey, AgentOpts, JournalEntry, PhaseView, AgentRecord, WorkflowNodeView, ManifestEntry, EngineWarning, PriceBook, Tokens, RunUsage, RunSummary, AgentFailureSummary, AgentWarningSummary, RunListFilter, DecideAnswer, ImageFile, AudioFile, VideoFile, PrimitiveKind } from './types.js';
 import type { RunStore } from './run-store.js';
 import { InMemoryRunStore } from './run-store.js';
 // v36 (REQ-217, DES-250): type-only — no runtime cycle (dashboard.ts never imports this file).
@@ -3176,7 +3176,7 @@ export class RunManager {
     runId: string; agentId?: string; callSeq: number; primitive: PrimitiveKind; label: string; model: string; attempt: number;
     outcome: 'ok' | 'retry' | 'failed' | 'refused'; reason?: AttemptReason; status?: number; errorCode?: string;
     providerMs?: number; backoffMs?: number; engineMs?: number; costUSD?: number | null; costSource?: 'reported' | 'estimated' | 'absent';
-    tokens?: Tokens; answers?: Record<string, DecideAnswer>; files?: ImageFile[] | AudioFile[]; droppedImages?: number;
+    tokens?: Tokens; answers?: Record<string, DecideAnswer>; files?: ImageFile[] | AudioFile[] | VideoFile[]; droppedImages?: number;
   }): void {
     this._eventSink({ kind: 'primitive.call', ...fields });
   }

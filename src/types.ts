@@ -293,7 +293,7 @@ export interface AgentOpts {
 /** v40 (DES-264, ARCH-194/192/190, TASK-260): the engine-owned primitives alongside agent() —
  *  decide() (a structured-answer question), generateImage() and (#169) generateAudio() (the two
  *  file-producing calls). */
-export type PrimitiveKind = 'decide' | 'image' | 'audio' | 'embed' | 'rerank' | 'transcribe' | 'speech';
+export type PrimitiveKind = 'decide' | 'image' | 'audio' | 'embed' | 'rerank' | 'transcribe' | 'speech' | 'video';
 
 /** v40 (DES-264, TASK-260): one decide() question, closed on its own `type` (bool/choice/score) —
  *  `criteria` names the allowed answer shape per type. */
@@ -327,6 +327,15 @@ export type AudioMime = 'audio/mpeg' | 'audio/wav' | 'audio/ogg' | 'audio/flac';
 export interface AudioFile {
   path: string;
   mimeType: AudioMime;
+  bytes: number;
+  sha256: string;
+}
+
+/** One file generateVideo() wrote to the run/asset workspace — same shape as `AudioFile`. */
+export type VideoMime = 'video/mp4' | 'video/webm' | 'video/quicktime';
+export interface VideoFile {
+  path: string;
+  mimeType: VideoMime;
   bytes: number;
   sha256: string;
 }

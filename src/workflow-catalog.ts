@@ -786,7 +786,7 @@ export class WorkflowCatalog {
           // #169: an audio/video-output model declared for agent() — agent() returns text only, so
           // the model's real output would be silently dropped; name the primitive that keeps it.
           const message = verdict.required === 'text-output'
-            ? `MODEL_TYPE_MISMATCH: agent '${label}' declares model '${model}', whose catalog output modalities include audio or video — agent() returns text only; declare an audio-output model under meta.params.audio.<label> and call generateAudio() instead`
+            ? `MODEL_TYPE_MISMATCH: agent '${label}' declares model '${model}', whose catalog output modalities include audio or video — agent() returns text only; declare an audio-output model under meta.params.audio.<label> and call generateAudio(), or a video-output model under meta.params.videos.<label> and call generateVideo(), instead`
             : `MODEL_TYPE_MISMATCH: ${kind} '${label}' declares model '${model}', catalogued as '${verdict.actual}', not '${verdict.required}'`;
           throw codedError('MODEL_TYPE_MISMATCH', message, { label, model, actual: verdict.actual, required: verdict.required });
         }

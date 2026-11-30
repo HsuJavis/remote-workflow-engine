@@ -26,7 +26,7 @@ export interface PrimitiveDescriptor {
 }
 
 /** The model-type rules `checkPrimitiveModelType` knows, besides `'agent'`. */
-export type PrimitiveTypeCheck = 'decision' | 'image' | 'audio' | 'embedding' | 'rerank' | 'transcription' | 'speech';
+export type PrimitiveTypeCheck = 'decision' | 'image' | 'audio' | 'embedding' | 'rerank' | 'transcription' | 'speech' | 'video';
 
 /** Order matters: registration reports the first problem in this order. */
 export const PRIMITIVES = [
@@ -37,6 +37,7 @@ export const PRIMITIVES = [
   { name: 'rerank', kind: 'rerank', block: 'rerank', codePrefix: 'RERANK', dataKeys: ['query', 'documents', 'topN'], typeCheck: 'rerank', wireCostOnly: true },
   { name: 'transcribe', kind: 'transcribe', block: 'transcriptions', codePrefix: 'TRANSCRIPTION', dataKeys: ['audio', 'language', 'prompt'], typeCheck: 'transcription', wireCostOnly: true },
   { name: 'generateSpeech', kind: 'speech', block: 'speech', codePrefix: 'SPEECH', dataKeys: ['text', 'voice', 'format', 'instructions', 'outDir'], typeCheck: 'speech', wireCostOnly: true },
+  { name: 'generateVideo', kind: 'video', block: 'videos', codePrefix: 'VIDEO', dataKeys: ['prompt', 'duration', 'resolution', 'aspectRatio', 'audio', 'firstFrame', 'outDir'], typeCheck: 'video', wireCostOnly: true },
 ] as const satisfies readonly PrimitiveDescriptor[];
 
 export type PrimitiveName = (typeof PRIMITIVES)[number]['name'];

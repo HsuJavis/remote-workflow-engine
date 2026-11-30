@@ -117,6 +117,8 @@ export interface ObservedForRef {
   transcribe?: CallStats | null;
   /** generateSpeech() calls. */
   speech?: CallStats | null;
+  /** generateVideo() calls. */
+  video?: CallStats | null;
   probeLatencyMs?: number | null;
 }
 
