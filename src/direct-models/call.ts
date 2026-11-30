@@ -39,6 +39,8 @@ export const MAX_IMAGE_RESPONSE_BYTES = 33_554_432;
 export const MAX_AUDIO_RESPONSE_BYTES = 33_554_432;
 /** embed(): 128 inputs × a few thousand floats each fits well under this. */
 export const MAX_EMBED_RESPONSE_BYTES = 33_554_432;
+/** rerank(): scores for at most 256 documents (the provider may echo the documents back). */
+export const MAX_RERANK_RESPONSE_BYTES = 8_388_608;
 export const IMAGE_USAGE_INCLUDE = true; // Gate 7.5 may flip; not a key
 
 export interface AttemptObservation {
@@ -736,4 +738,59 @@ export async function runEmbed(
     },
   );
   return { vectors: value, attempts, providerMsTotal, backoffMsTotal, spends };
+}
+
+/** rerank()'s response, checked: `results[]` of `{index, relevance_score}` — each index a distinct
+ *  position in the documents list, each score finite — kept in the provider's order (best first),
+ *  at most `topN` (or every document). `null` for anything else. */
+export function parseRerank(body: unknown, count: number, topN: number | undefined): { index: number; score: number }[] | null {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
+  const results = (body as { results?: unknown }).results;
+  if (!Array.isArray(results) || results.length === 0 || results.length > (topN ?? count)) return null;
+  const seen = new Set<number>();
+  const out: { index: number; score: number }[] = [];
+  for (const r of results) {
+    const { index, relevance_score } = (r ?? {}) as { index?: unknown; relevance_score?: unknown };
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= count || seen.has(index)) return null;
+    if (typeof relevance_score !== 'number' || !Number.isFinite(relevance_score)) return null;
+    seen.add(index);
+    out.push({ index, score: relevance_score });
+  }
+  return out;
+}
+
+/** rerank()'s provider call — OpenRouter `POST /rerank` (JSON in, JSON out; the seam reads the
+ *  body's `usage.cost`). A 2xx body without valid results is `malformed` (not retried). */
+export async function runRerank(
+  req: { model: string; query: string; documents: string[]; topN: number | undefined; timeoutMs: number; retries: number; runSignal: AbortSignal; label?: string },
+  deps: DirectDeps,
+): Promise<{ results: { index: number; score: number }[]; attempts: number; providerMsTotal: number; backoffMsTotal: number; spends: FailedSpend[] }> {
+  const body = JSON.stringify({ model: req.model, query: req.query, documents: req.documents, ...(req.topN !== undefined ? { top_n: req.topN } : {}) });
+  type R = { index: number; score: number }[];
+  const { value, attempts, providerMsTotal, backoffMsTotal, spends } = await runWithRetry(
+    'rerank',
+    req.label,
+    req.timeoutMs,
+    req.retries,
+    req.runSignal,
+    deps,
+    MAX_RERANK_RESPONSE_BYTES,
+    async (fetchImpl, signal) => {
+      try {
+        const res = await fetchImpl(`${OPENROUTER_BASE_URL}/rerank`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${deps.resolveKey() ?? ''}`, 'content-type': 'application/json' },
+          body,
+          signal,
+        });
+        if (!res.ok) return { piStop: 'error', hasOutput: false, malformed: false, value: [] as R };
+        const parsed = parseRerank(await res.json(), req.documents.length, req.topN);
+        if (parsed === null) return { piStop: 'stop', hasOutput: true, malformed: true, value: [] as R };
+        return { piStop: 'stop', hasOutput: true, malformed: false, value: parsed };
+      } catch {
+        return { piStop: 'error', hasOutput: false, malformed: false, value: [] as R };
+      }
+    },
+  );
+  return { results: value, attempts, providerMsTotal, backoffMsTotal, spends };
 }

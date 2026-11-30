@@ -5,8 +5,8 @@
 import type { PrimitiveKind, AudioFile, ImageFile } from '../types.js';
 import type { PrimitiveBlock, PrimitiveName } from './registry.js';
 import type { DirectDeps, FailedSpend } from '../direct-models/call.js';
-import { runAudio, runEmbed } from '../direct-models/call.js';
-import { validateAudioInput, validateEmbedInput } from '../direct-models/inputs.js';
+import { runAudio, runEmbed, runRerank } from '../direct-models/call.js';
+import { validateAudioInput, validateEmbedInput, validateRerankInput } from '../direct-models/inputs.js';
 import { writeAudio } from '../direct-models/image-files.js';
 
 /** What every provider call reports back, whatever it produced. */
@@ -75,7 +75,22 @@ export const EMBED_PRIMITIVE: MediaPrimitiveImpl<{ input: string[] }, EmbedOutco
   finish: async (outcome) => (outcome.vectors.length === 0 ? null : { vectors: outcome.vectors, dimensions: outcome.vectors[0]!.length }),
 };
 
+type RerankInput = { query: string; documents: string[]; topN: number | undefined };
+type RerankOutcome = Awaited<ReturnType<typeof runRerank>>;
+
+/** rerank(label, { query, documents, topN? }) -> { results: [{ index, score }] }, best first. */
+export const RERANK_PRIMITIVE: MediaPrimitiveImpl<RerankInput, RerankOutcome, { results: { index: number; score: number }[] }> = {
+  name: 'rerank',
+  kind: 'rerank',
+  block: 'rerank',
+  validate: (label, raw) => validateRerankInput(label, raw),
+  keyInputs: (input) => ({ query: input.query, documents: input.documents, topN: input.topN ?? null }),
+  run: (input, s, deps) => runRerank({ model: s.model, query: input.query, documents: input.documents, topN: input.topN, timeoutMs: s.timeoutMs, retries: s.retries, runSignal: s.runSignal, label: s.label }, deps),
+  finish: async (outcome) => (outcome.results.length === 0 ? null : { results: outcome.results }),
+};
+
 /** The primitives reached through the generic `{t:'primitive'}` IPC message, by script name. */
 export const GENERIC_PRIMITIVE_IMPLS: Readonly<Record<string, MediaPrimitiveImpl<any, any, any>>> = {
   embed: EMBED_PRIMITIVE,
+  rerank: RERANK_PRIMITIVE,
 };

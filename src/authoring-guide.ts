@@ -135,6 +135,8 @@ export const EXAMPLE_IMAGE_MODEL = 'openrouter/google/gemini-2.5-flash-image';
 export const EXAMPLE_AUDIO_MODEL = 'openrouter/google/lyria-3-clip-preview';
 /** embed()'s example ref — an embeddings-output model (output ["embeddings"]) on OpenRouter. */
 export const EXAMPLE_EMBED_MODEL = 'openrouter/perplexity/pplx-embed-v1-0.6b';
+/** rerank()'s example ref — a rerank-output model (output ["rerank"]) on OpenRouter. */
+export const EXAMPLE_RERANK_MODEL = 'openrouter/cohere/rerank-v3.5';
 
 /** issue #154 B4 + #153 L2: picks the example model ref for the harness actually in scope at render
  *  time — `undefined` (the static `docs/AUTHORING.md`, built once before any host boots, same "can't
@@ -922,7 +924,8 @@ function decideImageSectionBody(): string {
     'More sandbox globals dispatch a single OpenRouter call each, outside the `agent()` harness ' +
       'loop (no tools, no conversation turns) — a yes/no or structured judgment (`decide`), an ' +
       'image from a prompt and optional input images (`generateImage`), an audio clip from a ' +
-      'prompt (`generateAudio`), or embedding vectors for texts (`embed`):\n\n' +
+      'prompt (`generateAudio`), embedding vectors for texts (`embed`), or documents ranked against ' +
+      'a query (`rerank`):\n\n' +
       "- `await decide(label, { state, questions })` → `{ answers }` — `state` is a plain JSON object " +
       "(your context); `questions` is `{ <id>: { type: 'bool'|'choice'|'score', instructions, criteria } }` " +
       "(bool: `criteria: {true, false}`; choice: `criteria` a map of option -> description; score: " +
@@ -946,10 +949,16 @@ function decideImageSectionBody(): string {
       "or an array of 1–128 of them (≤ 1 MiB of text in total); `vectors[i]` is the embedding of " +
       '`input[i]` (an array of `dimensions` numbers), always a list, even for a single string. The ' +
       "model must be an embeddings-output model (models_list `modelType:'embedding'`). Each call is " +
-      "charged the provider's own reported cost.\n\n" +
+      "charged the provider's own reported cost.\n" +
+      "- `await rerank(label, { query, documents, topN? })` → `{ results }` — `documents` is an array " +
+      "of 1–256 non-empty strings (≤ 1 MiB in total); `results` is `[{ index, score }]`, best first, " +
+      "where `index` is the document's position in `documents` and `score` its relevance; `topN` " +
+      "(1..documents.length) keeps only the best `topN`, otherwise every document is scored. The " +
+      "model must be a rerank model (models_list `modelType:'rerank'`). Each call is charged the " +
+      "provider's own reported cost.\n\n" +
       'Each needs its OWN declaration block — `meta.params.decisions.<label>` for `decide()`, ' +
       '`meta.params.images.<label>` for `generateImage()`, `meta.params.audio.<label>` for ' +
-      '`generateAudio()`, `meta.params.embeddings.<label>` for `embed()` — the SAME "no implicit engine default" ' +
+      '`generateAudio()`, `meta.params.embeddings.<label>` for `embed()`, `meta.params.rerank.<label>` for `rerank()` — the SAME "no implicit engine default" ' +
       "shape as `meta.params.agents.<label>`: `model`/`timeoutMs`/`retries` all REQUIRED with a " +
       '`.default` (no `effort`; none of them takes one):\n\n' +
       '```js\n' +
@@ -958,26 +967,27 @@ function decideImageSectionBody(): string {
       `  images: { poster: { model: { type: 'string', default: '${EXAMPLE_IMAGE_MODEL}' }, timeoutMs: { type: 'number', default: 120000 }, retries: { type: 'number', default: 0 } } },\n` +
       `  audio: { jingle: { model: { type: 'string', default: '${EXAMPLE_AUDIO_MODEL}' }, timeoutMs: { type: 'number', default: 180000 }, retries: { type: 'number', default: 0 } } },\n` +
       `  embeddings: { vec: { model: { type: 'string', default: '${EXAMPLE_EMBED_MODEL}' }, timeoutMs: { type: 'number', default: 30000 }, retries: { type: 'number', default: 1 } } },\n` +
+      `  rerank: { rank: { model: { type: 'string', default: '${EXAMPLE_RERANK_MODEL}' }, timeoutMs: { type: 'number', default: 30000 }, retries: { type: 'number', default: 1 } } },\n` +
       '}\n' +
       '```\n\n' +
       // declared<=>used + provider gate.
-      'Every `decide()`/`generateImage()`/`generateAudio()`/`embed()` label must have a matching ' +
-      '`decisions`/`images`/`audio`/`embeddings` entry and ' +
+      'Every `decide()`/`generateImage()`/`generateAudio()`/`embed()`/`rerank()` label must have a matching ' +
+      '`decisions`/`images`/`audio`/`embeddings`/`rerank` entry and ' +
       'vice versa, the SAME shape as `agents`. `retries` is an integer ' +
       `0..${MAX_PRIMITIVE_RETRIES} (declared and any run override). The codes:\n\n` +
-      "- `DECISION_UNDECLARED`/`IMAGE_UNDECLARED`/`AUDIO_UNDECLARED`/`EMBEDDING_UNDECLARED` — a `decide()`/`generateImage()`/" +
-      "`generateAudio()`/`embed()` call uses a label with no `decisions`/`images`/`audio`/`embeddings` entry → fix: add " +
+      "- `DECISION_UNDECLARED`/`IMAGE_UNDECLARED`/`AUDIO_UNDECLARED`/`EMBEDDING_UNDECLARED`/`RERANK_UNDECLARED` — a primitive " +
+      "call uses a label with no entry in its block → fix: add " +
       '`meta.params.<block>.<label>`.\n' +
-      "- `DECISION_DECLARED_NOT_IN_SCRIPT`/`IMAGE_DECLARED_NOT_IN_SCRIPT`/`AUDIO_DECLARED_NOT_IN_SCRIPT`/`EMBEDDING_DECLARED_NOT_IN_SCRIPT` — a declared label is never " +
+      "- `DECISION_DECLARED_NOT_IN_SCRIPT`/`IMAGE_DECLARED_NOT_IN_SCRIPT`/`AUDIO_DECLARED_NOT_IN_SCRIPT`/`EMBEDDING_DECLARED_NOT_IN_SCRIPT`/`RERANK_DECLARED_NOT_IN_SCRIPT` — a declared label is never " +
       'called → fix: call it, or delete the declaration.\n' +
       "- `PRIMITIVE_PROVIDER_UNSUPPORTED` — `model.default` does not start `openrouter/` (these " +
       'primitives only ever dispatch through the openrouter gateway, under either ' +
       '`gateway:"sdk"` or `gateway:"pi"`) → fix: use an `openrouter/<model-id>` ref.\n' +
       "- `PRIMITIVE_INPUT_INVALID` — AT DISPATCH: the call's own options object carries an " +
       "unrecognized key (`decide()` accepts only `state`/`questions`; `generateImage()` only " +
-      "`prompt`/`inputImages`/`outDir`; `generateAudio()` only `prompt`/`outDir`; `embed()` only `input` — a literal `model`/`timeoutMs`/`retries` there is this " +
+      "`prompt`/`inputImages`/`outDir`; `generateAudio()` only `prompt`/`outDir`; `embed()` only `input`; `rerank()` only `query`/`documents`/`topN` — a literal `model`/`timeoutMs`/`retries` there is this " +
       "error, not a registration-time one) or a malformed `state`/`questions`/`prompt`/" +
-      "`inputImages`/`outDir`/`input` shape → fix: move `model`/`timeoutMs`/`retries` to the label's " +
+      "`inputImages`/`outDir`/`input`/`query`/`documents`/`topN` shape → fix: move `model`/`timeoutMs`/`retries` to the label's " +
       'declaration; fix the argument shape.\n' +
       "- `IMAGE_PATH_REFUSED` — an `inputImages` entry or a `generateImage()`/`generateAudio()` `outDir` resolves outside the run/asset " +
       'workspace, or is not a plain regular file of an accepted type/size → fix: use a workspace-' +
@@ -986,7 +996,7 @@ function decideImageSectionBody(): string {
       "catalogued the wrong way for the primitive (`decide()` needs `modelType:'decision'`; " +
       "`generateImage()` needs a model whose output modalities include `'image'`, e.g. a " +
       "`modelType:'chat'` image-and-text model, not only a dedicated `'image-gen'` one; " +
-      "`generateAudio()` needs output modalities including `'audio'`; `embed()` needs `'embeddings'`; `agent()` refuses a model " +
+      "`generateAudio()` needs output modalities including `'audio'`; `embed()` needs `'embeddings'`; `rerank()` needs `'rerank'`; `agent()` refuses a model " +
       "whose output modalities include `'audio'` or `'video'` — use `generateAudio()` for an " +
       'audio-output model) → fix: pick a model models_list reports with the right modelType/output ' +
       'modalities, or move the label to the primitive that matches its output.\n' +
@@ -996,7 +1006,7 @@ function decideImageSectionBody(): string {
       'warning already has → fix: none required; double-check the id against models_list if unsure.\n' +
       '- `PRICE_UNKNOWN` — a USD budget is armed and the declared `decide()`/`generateImage()` model ' +
       'has no catalogued price → fix: arm a token budget instead, or pick a priced model. ' +
-      "`generateAudio()`/`embed()` are never refused this way: each call is " +
+      "`generateAudio()`/`embed()`/`rerank()` are never refused this way: each call is " +
       "charged the provider's own reported cost; a call whose cost the provider did not report " +
       'counts in `unpricedCalls` (and `budgetEnforceable.usd` turns false), never as $0. A USD budget ' +
       'still stops new calls of either once the run has reached it.\n' +

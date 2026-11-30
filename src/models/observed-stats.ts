@@ -111,6 +111,8 @@ export interface ObservedForRef {
   audio?: CallStats | null;
   /** embed() calls. */
   embed?: CallStats | null;
+  /** rerank() calls. */
+  rerank?: CallStats | null;
   probeLatencyMs?: number | null;
 }
 
