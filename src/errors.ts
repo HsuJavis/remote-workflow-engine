@@ -235,6 +235,8 @@ export const ERROR_CATALOG = {
   EMBEDDING_DECLARED_NOT_IN_SCRIPT: { see: 'workflow_authoring_guide', hint: 'params.embeddings declares a label no embed() call in the script uses' },
   RERANK_UNDECLARED: { see: 'workflow_authoring_guide', hint: 'a script rerank() label has no params.rerank.<label> declaration' },
   RERANK_DECLARED_NOT_IN_SCRIPT: { see: 'workflow_authoring_guide', hint: 'params.rerank declares a label no rerank() call in the script uses' },
+  TRANSCRIPTION_UNDECLARED: { see: 'workflow_authoring_guide', hint: 'a script transcribe() label has no params.transcriptions.<label> declaration' },
+  TRANSCRIPTION_DECLARED_NOT_IN_SCRIPT: { see: 'workflow_authoring_guide', hint: 'params.transcriptions declares a label no transcribe() call in the script uses' },
   // v40 (DES-270, ADR-095, TASK-267): registration-time model/catalog checks for decide()/generateImage().
   // v40 Gate 6 delta (OD-1): generateImage()'s own requirement restated as "output modalities
   // include image" (checkPrimitiveModelType's real, `modalitiesOut`-based check), not the retired

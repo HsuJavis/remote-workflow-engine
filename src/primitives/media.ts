@@ -5,9 +5,9 @@
 import type { PrimitiveKind, AudioFile, ImageFile } from '../types.js';
 import type { PrimitiveBlock, PrimitiveName } from './registry.js';
 import type { DirectDeps, FailedSpend } from '../direct-models/call.js';
-import { runAudio, runEmbed, runRerank } from '../direct-models/call.js';
-import { validateAudioInput, validateEmbedInput, validateRerankInput } from '../direct-models/inputs.js';
-import { writeAudio } from '../direct-models/image-files.js';
+import { runAudio, runEmbed, runRerank, runTranscribe } from '../direct-models/call.js';
+import { validateAudioInput, validateEmbedInput, validateRerankInput, validateTranscribeInput } from '../direct-models/inputs.js';
+import { writeAudio, readContainedFile, sniffInputAudio } from '../direct-models/image-files.js';
 
 /** What every provider call reports back, whatever it produced. */
 export interface MediaRunOutcome {
@@ -34,6 +34,10 @@ export interface MediaPrimitiveImpl<I, O extends MediaRunOutcome, V> {
   validate(label: string, raw: unknown): I;
   /** Present iff the primitive writes files: the (unresolved) outDir the input asks for. */
   outDir?(input: I): string | undefined;
+  /** Present iff the primitive reads workspace files: reads them (contained, capped, sniffed) into
+   *  the input; a throw is a coded refusal (IMAGE_PATH_REFUSED). Runs before the resume lookup, so
+   *  the key can hash the file content. */
+  load?(input: I, ctx: { root: string }): Promise<I>;
   /** What the resume key hashes — the input as the script gave it (a file input by content hash). */
   keyInputs(input: I): unknown;
   run(input: I, settings: MediaCallSettings, deps: DirectDeps): Promise<O>;
@@ -89,8 +93,31 @@ export const RERANK_PRIMITIVE: MediaPrimitiveImpl<RerankInput, RerankOutcome, { 
   finish: async (outcome) => (outcome.results.length === 0 ? null : { results: outcome.results }),
 };
 
+/** transcribe(): the largest audio file accepted (OpenRouter's own upload limit). */
+export const MAX_TRANSCRIBE_AUDIO_BYTES = 25 * 1024 * 1024;
+
+type TranscribeInput = { audio: string; language: string | undefined; prompt: string | undefined; loaded?: { data: Buffer; format: string; sha256: string } };
+type TranscribeOutcome = Awaited<ReturnType<typeof runTranscribe>>;
+
+/** transcribe(label, { audio, language?, prompt? }) -> { text } — `audio` a workspace file. */
+export const TRANSCRIBE_PRIMITIVE: MediaPrimitiveImpl<TranscribeInput, TranscribeOutcome, { text: string }> = {
+  name: 'transcribe',
+  kind: 'transcribe',
+  block: 'transcriptions',
+  validate: (label, raw) => validateTranscribeInput(label, raw),
+  load: async (input, ctx) => {
+    const read = await readContainedFile(ctx.root, input.audio, MAX_TRANSCRIBE_AUDIO_BYTES, sniffInputAudio, `audio ${input.audio}`, 'transcribe');
+    return { ...input, loaded: { data: read.data, format: read.mimeType, sha256: read.sha256 } };
+  },
+  // the file by content: a changed audio file re-runs the call on resume
+  keyInputs: (input) => ({ audio: input.loaded!.sha256, language: input.language ?? null, prompt: input.prompt ?? null }),
+  run: (input, s, deps) => runTranscribe({ model: s.model, audio: input.loaded!.data, format: input.loaded!.format, language: input.language, prompt: input.prompt, timeoutMs: s.timeoutMs, retries: s.retries, runSignal: s.runSignal, label: s.label }, deps),
+  finish: async (outcome) => ({ text: outcome.text }),
+};
+
 /** The primitives reached through the generic `{t:'primitive'}` IPC message, by script name. */
 export const GENERIC_PRIMITIVE_IMPLS: Readonly<Record<string, MediaPrimitiveImpl<any, any, any>>> = {
   embed: EMBED_PRIMITIVE,
   rerank: RERANK_PRIMITIVE,
+  transcribe: TRANSCRIBE_PRIMITIVE,
 };

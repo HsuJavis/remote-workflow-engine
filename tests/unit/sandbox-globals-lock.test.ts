@@ -18,7 +18,7 @@ describe('sandbox globals + determinism guard drift locks (UT-201, DES-187)', ()
     // same names a real dispatch actually exposes (agent/parallel/pipeline/phase/log/args/budget/
     // workflow/Date/Math/Intl — Intl added issue #157 B2; decide/generateImage added v40 DES-272; generateAudio added #169; embed added with the primitive registry).
     expect([...SANDBOX_GLOBALS].sort()).toEqual(
-      ['Date', 'Intl', 'Math', 'agent', 'args', 'budget', 'decide', 'embed', 'generateAudio', 'generateImage', 'log', 'parallel', 'phase', 'pipeline', 'rerank', 'workflow'].sort(),
+      ['Date', 'Intl', 'Math', 'agent', 'args', 'budget', 'decide', 'embed', 'generateAudio', 'generateImage', 'log', 'parallel', 'phase', 'pipeline', 'rerank', 'transcribe', 'workflow'].sort(),
     );
   });
 

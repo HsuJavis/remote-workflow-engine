@@ -48,10 +48,10 @@ export function sniffAudioMime(buf: Buffer): AudioMime | null {
 
 /** Rejects a lexical escape (absolute / any `..` segment) BEFORE touching the filesystem — same
  *  raw-string-first discipline as `inputs.ts`'s `outDir` check. */
-function assertLexicallyContained(rel: string, subject: string): void {
-  if (isAbsolute(rel)) pathRefused('escape', subject);
+function assertLexicallyContained(rel: string, subject: string, kindWord: PrimitiveName = 'generateImage'): void {
+  if (isAbsolute(rel)) pathRefused('escape', subject, kindWord);
   for (const segment of rel.split('/')) {
-    if (segment === '..') pathRefused('escape', subject);
+    if (segment === '..') pathRefused('escape', subject, kindWord);
   }
 }
 
@@ -60,24 +60,47 @@ function assertLexicallyContained(rel: string, subject: string): void {
  *  really outside) is caught by the containment check before any open — a symlink that stays
  *  inside root is caught by the `lstat` regular check (never followed either way). */
 export async function readContainedInput(root: string, rel: string, maxBytes: number): Promise<{ data: Buffer; mimeType: ImageMime; sha256: string }> {
-  const subject = `inputImages ${rel}`;
-  assertLexicallyContained(rel, subject);
+  return readContainedFile(root, rel, maxBytes, sniffMime, `inputImages ${rel}`, 'generateImage');
+}
+
+/** One workspace input file, read safely: lexically and really contained, a regular file opened
+ *  without following a symlink, at most `maxBytes`, and of a type `sniff` recognizes by its bytes.
+ *  Every refusal is IMAGE_PATH_REFUSED naming `subject` (never the absolute path). */
+export async function readContainedFile<M extends string>(
+  root: string,
+  rel: string,
+  maxBytes: number,
+  sniff: (data: Buffer) => M | null,
+  subject: string,
+  kindWord: PrimitiveName,
+): Promise<{ data: Buffer; mimeType: M; sha256: string }> {
+  assertLexicallyContained(rel, subject, kindWord);
   const candidate = join(root, rel);
-  if (!isPathContained(candidate, root)) pathRefused('escape', subject);
+  if (!isPathContained(candidate, root)) pathRefused('escape', subject, kindWord);
   const st = await lstat(candidate).catch(() => null);
-  if (!st || !st.isFile()) pathRefused('not_regular', subject);
+  if (!st || !st.isFile()) pathRefused('not_regular', subject, kindWord);
   const fh = await open(candidate, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const stat = await fh.stat();
-    if (stat.size > maxBytes) pathRefused('too_large', subject);
+    if (stat.size > maxBytes) pathRefused('too_large', subject, kindWord);
     const data = Buffer.alloc(stat.size);
     await fh.read(data, 0, stat.size, 0);
-    const mimeType = sniffMime(data);
-    if (!mimeType) pathRefused('unsupported_type', subject);
+    const mimeType = sniff(data);
+    if (!mimeType) pathRefused('unsupported_type', subject, kindWord);
     return { data, mimeType, sha256: createHash('sha256').update(data).digest('hex') };
   } finally {
     await fh.close();
   }
+}
+
+/** The audio formats transcribe() accepts, by magic bytes, as OpenRouter's `input_audio.format`. */
+export type InputAudioFormat = 'mp3' | 'wav' | 'ogg' | 'flac' | 'm4a' | 'webm';
+export function sniffInputAudio(buf: Buffer): InputAudioFormat | null {
+  const out = sniffAudioMime(buf);
+  if (out !== null) return ({ 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/ogg': 'ogg', 'audio/flac': 'flac' } as const)[out];
+  if (buf.length >= 12 && buf.toString('ascii', 4, 8) === 'ftyp') return 'm4a';
+  if (buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return 'webm';
+  return null;
 }
 
 /** Resolves (and creates) the absolute output directory under `root` (ARCH-185, INV-V40-7): FIRST
