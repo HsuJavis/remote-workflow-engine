@@ -12,6 +12,10 @@
 // Pure: no I/O, no clock, no VM, no randomness. `catalog` (a `ModelCatalogSnapshot`) is DATA, not a
 // live fetch — the caller (an async function, e.g. `WorkflowCatalog.validateRegistration`) resolves
 // the live/last-good/static snapshot itself and hands the resolved value in.
+import { PRIMITIVES, PRIMITIVE_BLOCKS, type PrimitiveName, type PrimitiveBlock, type PrimitiveLabels } from '../primitives/registry.js';
+
+/** `decide()/generateImage()/…` — every primitive, for messages. */
+const PRIMITIVE_CALLS = PRIMITIVES.map((p) => `${p.name}()`).join('/');
 import type { ErrorCode } from '../errors.js';
 import { checkModelRef, parseModelRef, EMPTY_MODEL_CATALOG as EMPTY_CATALOG, type ModelCatalogSnapshot } from '../providers.js';
 export type { ModelCatalogSnapshot } from '../providers.js';
@@ -82,26 +86,20 @@ export interface PrimitiveParamSpec {
  *  wiring obligation. */
 export const MAX_PRIMITIVE_RETRIES = 5;
 
-export interface ParamContract {
+export interface ParamContract extends Partial<Record<PrimitiveBlock, Record<string, PrimitiveParamSpec>>> {
   agents: Record<string, AgentParamSpec>;
   args: Record<string, ParamSpec>;
   /** v40 (DES-271): present iff `meta.params.decisions`/`.images` is itself declared (even as
    *  `{}`) — absent, never `{}`, when the author never wrote the key at all (keeps
    *  `parseParamContract`'s zero-primitive result byte-identical to its pre-v40 shape). */
-  decisions?: Record<string, PrimitiveParamSpec>;
-  images?: Record<string, PrimitiveParamSpec>;
-  /** #169: `meta.params.audio.<label>` for generateAudio() — same shape and presence rule as `images`. */
-  audio?: Record<string, PrimitiveParamSpec>;
+  // + one optional block per primitive (registry `block`), each present iff the author wrote it.
 }
 
 // closed: a locked key is UNREPRESENTABLE inside an agent override block (ADR-001)
 // v40 Gate 6 delta (DES-277, ARCH-188/189, R-13, TASK-274): widened to `{agents, decisions, images}`
 // — a run-time `decisions.<label>`/`images.<label>` override of `model`/`timeoutMs`/`retries`.
-export interface UserOverrides {
+export interface UserOverrides extends Partial<Record<PrimitiveBlock, Record<string, Partial<{ model: string; timeoutMs: number; retries: number }>>>> {
   agents?: Record<string, Partial<{ model: string; effort: Effort; timeoutMs: number; appendPrompt: string }>>;
-  decisions?: Record<string, Partial<{ model: string; timeoutMs: number; retries: number }>>;
-  images?: Record<string, Partial<{ model: string; timeoutMs: number; retries: number }>>;
-  audio?: Record<string, Partial<{ model: string; timeoutMs: number; retries: number }>>;
 }
 
 export interface Ceilings {
@@ -496,7 +494,7 @@ function validateOneAgentSpec(
  *  ref is refused by NAME, never by whatever `checkModelRef` would say about it against an
  *  unrelated provider's rules. */
 function validateOnePrimitiveSpec(
-  kind: 'decisions' | 'images' | 'audio',
+  kind: PrimitiveBlock,
   label: string,
   raw: unknown,
   catalog: ModelCatalogSnapshot,
@@ -514,7 +512,7 @@ function validateOnePrimitiveSpec(
   if (typeof model.default === 'string' && !model.default.startsWith('openrouter/')) {
     return invalid(
       `${param}.model`,
-      `default must be an "openrouter/<model-id>" ref — decide()/generateImage()/generateAudio() only dispatch through the openrouter gateway`,
+      `default must be an "openrouter/<model-id>" ref — ${PRIMITIVE_CALLS} only dispatch through the openrouter gateway`,
       'PRIMITIVE_PROVIDER_UNSUPPORTED',
     );
   }
@@ -558,16 +556,19 @@ function validateOnePrimitiveSpec(
  *  the script's own `decide()`/`generateImage()` call labels (`scanPrimitiveCalls`,
  *  workflow-meta.ts), checked declared<=>used against `meta.params.decisions`/`.images` the same
  *  way `agents` is checked against `scriptLabels` above. */
+function primitiveUndeclared(p: (typeof PRIMITIVES)[number], label: string): Err {
+  return { ok: false, code: `${p.codePrefix}_UNDECLARED` as Err['code'], message: `${p.name} label "${label}" has no params.${p.block}.${label} declaration`, detail: { label } };
+}
+
 export function parseParamContract(
   metaParams: unknown,
   scriptLabels: string[],
   catalog: ModelCatalogSnapshot = EMPTY_CATALOG,
-  primitiveLabels: { decide: string[]; generateImage: string[]; generateAudio?: string[] } = { decide: [], generateImage: [] },
+  primitiveLabels: Partial<PrimitiveLabels> = {},
 ): { ok: true; value: ParamContract; warnings?: ModelRefWarning[] } | Err {
-  // #169: optional so every pre-existing two-key caller is unchanged.
-  const audioLabels = primitiveLabels.generateAudio ?? [];
+  const labelsOf = (name: PrimitiveName): string[] => primitiveLabels[name] ?? [];
   if (metaParams === undefined) {
-    if (scriptLabels.length === 0 && primitiveLabels.decide.length === 0 && primitiveLabels.generateImage.length === 0 && audioLabels.length === 0) {
+    if (scriptLabels.length === 0 && PRIMITIVES.every((p) => labelsOf(p.name).length === 0)) {
       return { ok: true, value: { agents: {}, args: {} } };
     }
     if (scriptLabels.length > 0) {
@@ -578,19 +579,16 @@ export function parseParamContract(
         detail: { label: scriptLabels[0] },
       };
     }
-    if (primitiveLabels.decide.length > 0) {
-      return { ok: false, code: 'DECISION_UNDECLARED', message: `decide label "${primitiveLabels.decide[0]}" has no params.decisions.${primitiveLabels.decide[0]} declaration`, detail: { label: primitiveLabels.decide[0] } };
+    for (const p of PRIMITIVES) {
+      const first = labelsOf(p.name)[0];
+      if (first !== undefined) return primitiveUndeclared(p, first);
     }
-    if (primitiveLabels.generateImage.length > 0) {
-      return { ok: false, code: 'IMAGE_UNDECLARED', message: `generateImage label "${primitiveLabels.generateImage[0]}" has no params.images.${primitiveLabels.generateImage[0]} declaration`, detail: { label: primitiveLabels.generateImage[0] } };
-    }
-    return { ok: false, code: 'AUDIO_UNDECLARED', message: `generateAudio label "${audioLabels[0]}" has no params.audio.${audioLabels[0]} declaration`, detail: { label: audioLabels[0] } };
   }
   if (typeof metaParams !== 'object' || metaParams === null || Array.isArray(metaParams)) {
     return invalid('root', 'meta.params must be an object');
   }
 
-  const raw = metaParams as { agents?: unknown; args?: unknown; knobs?: unknown; defaults?: unknown; decisions?: unknown; images?: unknown; audio?: unknown };
+  const raw = metaParams as { agents?: unknown; args?: unknown; knobs?: unknown; defaults?: unknown } & Partial<Record<PrimitiveBlock, unknown>>;
   // v24 (ADR-035): both retired sites refused BY NAME, before anything else is parsed.
   if (raw.knobs !== undefined) return retiredDefaults('meta.params.knobs');
   if (raw.defaults !== undefined) return retiredDefaults('meta.defaults');
@@ -652,84 +650,41 @@ export function parseParamContract(
     args[key] = spec;
   }
 
-  // v40 (DES-271, ARCH-188/189, TASK-268): decisions/images — same declared<=>used shape as
-  // agents/scriptLabels above, each against its OWN primitiveLabels array and its OWN pair of
-  // error codes.
-  if (raw.decisions !== undefined && (typeof raw.decisions !== 'object' || raw.decisions === null || Array.isArray(raw.decisions))) {
-    return invalid('decisions', 'params.decisions must be an object');
-  }
-  if (raw.images !== undefined && (typeof raw.images !== 'object' || raw.images === null || Array.isArray(raw.images))) {
-    return invalid('images', 'params.images must be an object');
-  }
-  if (raw.audio !== undefined && (typeof raw.audio !== 'object' || raw.audio === null || Array.isArray(raw.audio))) {
-    return invalid('audio', 'params.audio must be an object');
-  }
-  const decisionsIn = (raw.decisions ?? {}) as Record<string, unknown>;
-  const imagesIn = (raw.images ?? {}) as Record<string, unknown>;
-  const audioIn = (raw.audio ?? {}) as Record<string, unknown>;
-
-  const decideSet = new Set(primitiveLabels.decide);
-  for (const label of primitiveLabels.decide) {
-    if (!Object.hasOwn(decisionsIn, label)) {
-      return { ok: false, code: 'DECISION_UNDECLARED', message: `decide label "${label}" has no params.decisions.${label} declaration`, detail: { label } };
+  // Every primitive block — the same declared<=>used shape as agents/scriptLabels above, each
+  // against its own script labels and its own pair of error codes, reported in registry order.
+  for (const p of PRIMITIVES) {
+    const block = raw[p.block];
+    if (block !== undefined && (typeof block !== 'object' || block === null || Array.isArray(block))) {
+      return invalid(p.block, `params.${p.block} must be an object`);
     }
   }
-  for (const label of Object.keys(decisionsIn)) {
-    if (!decideSet.has(label)) {
-      return { ok: false, code: 'DECISION_DECLARED_NOT_IN_SCRIPT', message: `params.decisions.${label} is declared but no decide() call in the script uses it`, detail: { label } };
+  const blockIn = (p: (typeof PRIMITIVES)[number]): Record<string, unknown> => (raw[p.block] ?? {}) as Record<string, unknown>;
+  for (const p of PRIMITIVES) {
+    const declared = blockIn(p);
+    const used = new Set(labelsOf(p.name));
+    for (const label of used) {
+      if (!Object.hasOwn(declared, label)) return primitiveUndeclared(p, label);
+    }
+    for (const label of Object.keys(declared)) {
+      if (!used.has(label)) {
+        return { ok: false, code: `${p.codePrefix}_DECLARED_NOT_IN_SCRIPT` as Err['code'], message: `params.${p.block}.${label} is declared but no ${p.name}() call in the script uses it`, detail: { label } };
+      }
     }
   }
-  const imageSet = new Set(primitiveLabels.generateImage);
-  for (const label of primitiveLabels.generateImage) {
-    if (!Object.hasOwn(imagesIn, label)) {
-      return { ok: false, code: 'IMAGE_UNDECLARED', message: `generateImage label "${label}" has no params.images.${label} declaration`, detail: { label } };
+  const primitiveBlocks: Partial<Record<PrimitiveBlock, Record<string, PrimitiveParamSpec>>> = {};
+  for (const p of PRIMITIVES) {
+    const out: Record<string, PrimitiveParamSpec> = {};
+    for (const [label, spec] of Object.entries(blockIn(p))) {
+      const specErr = validateOnePrimitiveSpec(p.block, label, spec, catalog, (w) => warnings.push(w));
+      if (specErr) return specErr;
+      out[label] = spec as PrimitiveParamSpec;
     }
-  }
-  for (const label of Object.keys(imagesIn)) {
-    if (!imageSet.has(label)) {
-      return { ok: false, code: 'IMAGE_DECLARED_NOT_IN_SCRIPT', message: `params.images.${label} is declared but no generateImage() call in the script uses it`, detail: { label } };
-    }
-  }
-  const audioSet = new Set(audioLabels);
-  for (const label of audioLabels) {
-    if (!Object.hasOwn(audioIn, label)) {
-      return { ok: false, code: 'AUDIO_UNDECLARED', message: `generateAudio label "${label}" has no params.audio.${label} declaration`, detail: { label } };
-    }
-  }
-  for (const label of Object.keys(audioIn)) {
-    if (!audioSet.has(label)) {
-      return { ok: false, code: 'AUDIO_DECLARED_NOT_IN_SCRIPT', message: `params.audio.${label} is declared but no generateAudio() call in the script uses it`, detail: { label } };
-    }
-  }
-
-  const decisions: Record<string, PrimitiveParamSpec> = {};
-  for (const [label, spec] of Object.entries(decisionsIn)) {
-    const specErr = validateOnePrimitiveSpec('decisions', label, spec, catalog, (w) => warnings.push(w));
-    if (specErr) return specErr;
-    decisions[label] = spec as PrimitiveParamSpec;
-  }
-  const images: Record<string, PrimitiveParamSpec> = {};
-  for (const [label, spec] of Object.entries(imagesIn)) {
-    const specErr = validateOnePrimitiveSpec('images', label, spec, catalog, (w) => warnings.push(w));
-    if (specErr) return specErr;
-    images[label] = spec as PrimitiveParamSpec;
-  }
-  const audio: Record<string, PrimitiveParamSpec> = {};
-  for (const [label, spec] of Object.entries(audioIn)) {
-    const specErr = validateOnePrimitiveSpec('audio', label, spec, catalog, (w) => warnings.push(w));
-    if (specErr) return specErr;
-    audio[label] = spec as PrimitiveParamSpec;
+    if (raw[p.block] !== undefined) primitiveBlocks[p.block] = out;
   }
 
   return {
     ok: true,
-    value: {
-      agents,
-      args,
-      ...(raw.decisions !== undefined ? { decisions } : {}),
-      ...(raw.images !== undefined ? { images } : {}),
-      ...(raw.audio !== undefined ? { audio } : {}),
-    },
+    value: { agents, args, ...primitiveBlocks },
     ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
@@ -991,7 +946,7 @@ export function agentMediaOutputErr(label: string, ref: string, catalog: ModelCa
  *  existence/warning path (`checkModelRefOrErr`) an `agents` override already goes through. No
  *  model-type gate here — ADMISSION never re-checks `modelType` (V40-Q6, DES-276). */
 function validatePrimitiveOverride(
-  block: 'decisions' | 'images' | 'audio',
+  block: PrimitiveBlock,
   label: string,
   raw: unknown,
   ceilings: Ceilings,
@@ -1051,7 +1006,7 @@ function validatePrimitiveOverride(
       return {
         ok: false,
         code: 'PRIMITIVE_PROVIDER_UNSUPPORTED',
-        message: `"${block}.${label}.model" must be an "openrouter/<model-id>" ref — decide()/generateImage()/generateAudio() only dispatch through the openrouter gateway`,
+        message: `"${block}.${label}.model" must be an "openrouter/<model-id>" ref — ${PRIMITIVE_CALLS} only dispatch through the openrouter gateway`,
         detail: { param: `${block}.${label}.model`, ...truncatedSupplied(val) },
       };
     }
@@ -1075,12 +1030,7 @@ export function validateUserOverrides(
   catalog: ModelCatalogSnapshot = EMPTY_CATALOG,
   ceilings: Ceilings = DEFAULT_CEILINGS,
 ): { ok: true; value: UserOverrides; warnings?: ModelRefWarning[] } | Err {
-  const obj = (raw ?? {}) as {
-    agents?: Record<string, Record<string, unknown>>;
-    decisions?: Record<string, Record<string, unknown>>;
-    images?: Record<string, Record<string, unknown>>;
-    audio?: Record<string, Record<string, unknown>>;
-  };
+  const obj = (raw ?? {}) as { agents?: Record<string, Record<string, unknown>> } & Partial<Record<PrimitiveBlock, Record<string, Record<string, unknown>>>>;
   // v24 (integrator; DES-145/ADR-001): the TOP level of `overrides` is closed to `{agents}`. It
   // used to be unread — every key other than `agents` was silently dropped, so the whole v21 FLAT
   // shape (`overrides:{model,effort,timeoutMs,appendPrompt}`), which the plugin docs and every
@@ -1090,7 +1040,7 @@ export function validateUserOverrides(
   // where it matters. Locked keys keep their own code because it is the actionable one.
   // v40 Gate 6 delta (DES-277, TASK-274): closed set widened to `{agents, decisions, images}`.
   for (const key of Object.keys(obj)) {
-    if (key === 'agents' || key === 'decisions' || key === 'images' || key === 'audio') continue;
+    if (key === 'agents' || (PRIMITIVE_BLOCKS as readonly string[]).includes(key)) continue;
     if ((LOCKED_KEYS as readonly string[]).includes(key)) {
       return {
         ok: false,
@@ -1104,7 +1054,7 @@ export function validateUserOverrides(
       code: 'PARAM_UNKNOWN',
       message: (TUNABLE_KEYS as readonly string[]).includes(key)
         ? `"${key}" is a per-agent override in v24 — spell it as overrides.agents.<label>.${key}`
-        : `"${key}" is not a recognized override; overrides has exactly {agents, decisions, images, audio}`,
+        : `"${key}" is not a recognized override; overrides has exactly {agents, ${PRIMITIVE_BLOCKS.join(', ')}}`,
       detail: { param: key, tunable: [...TUNABLE_KEYS] },
     };
   }
@@ -1146,8 +1096,8 @@ export function validateUserOverrides(
 
   // v40 Gate 6 delta (DES-277, R-13, TASK-274): same shape as `agents` above, once per block, each
   // against its OWN declared label set (`c.decisions`/`c.images`) and its OWN result slice.
-  const resultByBlock: { decisions?: Record<string, Record<string, unknown>>; images?: Record<string, Record<string, unknown>>; audio?: Record<string, Record<string, unknown>> } = {};
-  for (const block of ['decisions', 'images', 'audio'] as const) {
+  const resultByBlock: Partial<Record<PrimitiveBlock, Record<string, Record<string, unknown>>>> = {};
+  for (const block of PRIMITIVE_BLOCKS) {
     const blockIn = obj[block];
     if (blockIn === undefined) continue;
     if (!isPlainObject(blockIn)) {

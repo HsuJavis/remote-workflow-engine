@@ -1,6 +1,7 @@
 // v9 — workflow discovery helpers (REQ-061 purpose + REQ-062 static DAG skeleton). Pure functions:
 // no I/O, never execute the workflow, never throw on odd input. Used by the catalog (store purpose at
 // register), the workflow_get MCP tool, and the dashboard's workflow-card drill-in.
+import { PRIMITIVES, type PrimitiveName, type PrimitiveBlock, type PrimitiveLabels } from './primitives/registry.js';
 import { runInNewContext } from 'node:vm';
 import { parse } from 'acorn';
 import { checkMeta } from './sandbox/guards.js';
@@ -928,9 +929,10 @@ export function scanAgentCalls(script: string): AgentCallScan {
 // `AGENT_CALL_RE`'s own `(?<!\.)` member-expression defense; a renamed-alias call (`const d =
 // decide; d(...)`) is the SAME untracked gap `agent()` has, by design (the alias is refused
 // separately, at `validateScriptEntry`'s `checkSandboxApiAliasing`, not here).
-const DECIDE_CALL_RE = /(?<!\.)\bdecide\s*\(/g;
-const IMAGE_CALL_RE = /(?<!\.)\bgenerateImage\s*\(/g;
-const AUDIO_CALL_RE = /(?<!\.)\bgenerateAudio\s*\(/g; // #169
+/** One call-site regex per primitive in the registry. */
+const PRIMITIVE_CALL_RE: Record<PrimitiveName, RegExp> = Object.fromEntries(
+  PRIMITIVES.map((p) => [p.name, new RegExp(`(?<!\\.)\\b${p.name}\\s*\\(`, 'g')]),
+) as Record<PrimitiveName, RegExp>;
 
 // v40 Gate 6 delta (DES-271, R-10 option (a), TASK-268): the tunables a `decide()`/`generateImage()`
 // options literal may NOT carry (they belong in `meta.params.decisions/images.<label>.<key>.default`
@@ -939,16 +941,12 @@ const AUDIO_CALL_RE = /(?<!\.)\bgenerateAudio\s*\(/g; // #169
 // DOES accept at the call site (its own runtime data — DES-266's `validateDecideInput`/
 // `validateImageInput` closed sets).
 const PRIMITIVE_TUNABLE_KEYS = new Set<string>(['model', 'timeoutMs', 'retries']);
-const PRIMITIVE_DATA_KEYS: Record<'decide' | 'generateImage' | 'generateAudio', Record<string, true>> = {
-  decide: { state: true, questions: true },
-  generateImage: { prompt: true, inputImages: true, outDir: true },
-  generateAudio: { prompt: true, outDir: true },
-};
-const PRIMITIVE_PARAMS_BLOCK: Record<'decide' | 'generateImage' | 'generateAudio', 'decisions' | 'images' | 'audio'> = {
-  decide: 'decisions',
-  generateImage: 'images',
-  generateAudio: 'audio',
-};
+const PRIMITIVE_DATA_KEYS: Record<PrimitiveName, Record<string, true>> = Object.fromEntries(
+  PRIMITIVES.map((p) => [p.name, Object.fromEntries(p.dataKeys.map((k) => [k, true]))]),
+) as Record<PrimitiveName, Record<string, true>>;
+const PRIMITIVE_PARAMS_BLOCK: Record<PrimitiveName, PrimitiveBlock> = Object.fromEntries(
+  PRIMITIVES.map((p) => [p.name, p.block]),
+) as Record<PrimitiveName, PrimitiveBlock>;
 
 /** v40 Gate 6 delta (DES-271, R-10 option (a), TASK-268): one `decide`/`generateImage` scan — same
  *  codes as `scanAgentCalls` (no new vocabulary), with one DES-271-specific exception: a shorthand
@@ -958,7 +956,7 @@ const PRIMITIVE_PARAMS_BLOCK: Record<'decide' | 'generateImage' | 'generateAudio
 function scanOnePrimitive(
   script: string,
   re: RegExp,
-  kind: 'decide' | 'generateImage' | 'generateAudio',
+  kind: PrimitiveName,
   inNonCode: (idx: number) => boolean,
   lineAt: (idx: number) => number,
   violations: AgentCallViolation[],
@@ -1039,19 +1037,19 @@ function scanOnePrimitive(
  *  with the simpler DES-271 return shape (no groups/allowedTools/bash — primitives carry none of
  *  those). `violations` is `AgentCallViolation`-shaped (same codes, no new vocabulary) — renamed
  *  from the pre-delta `errors` field, which no longer exists. */
-export function scanPrimitiveCalls(script: string): { decide: string[]; generateImage: string[]; generateAudio: string[]; violations: AgentCallViolation[] } {
+export function scanPrimitiveCalls(script: string): PrimitiveLabels & { violations: AgentCallViolation[] } {
+  const empty = (): PrimitiveLabels => Object.fromEntries(PRIMITIVES.map((p) => [p.name, []])) as unknown as PrimitiveLabels;
   const oracle = nonCodeOracle(script);
   if (oracle && !oracle.ok) {
-    return { decide: [], generateImage: [], generateAudio: [], violations: [{ code: 'SCRIPT_UNSCANNABLE', line: 1, hint: oracle.reason }] };
+    return { ...empty(), violations: [{ code: 'SCRIPT_UNSCANNABLE', line: 1, hint: oracle.reason }] };
   }
   script = scanText(script, oracle);
   const inNonCode = (idx: number): boolean => !!oracle?.ok && oracle.spans.some(([s, e]) => idx >= s && idx < e);
   const lineAt = (idx: number): number => script.slice(0, idx).split('\n').length;
   const violations: AgentCallViolation[] = [];
-  const decide = scanOnePrimitive(script, DECIDE_CALL_RE, 'decide', inNonCode, lineAt, violations);
-  const generateImage = scanOnePrimitive(script, IMAGE_CALL_RE, 'generateImage', inNonCode, lineAt, violations);
-  const generateAudio = scanOnePrimitive(script, AUDIO_CALL_RE, 'generateAudio', inNonCode, lineAt, violations);
-  return { decide, generateImage, generateAudio, violations };
+  const labels = empty();
+  for (const p of PRIMITIVES) labels[p.name] = scanOnePrimitive(script, PRIMITIVE_CALL_RE[p.name], p.name, inNonCode, lineAt, violations);
+  return { ...labels, violations };
 }
 
 /** Issue #154 NEW HIGH (blocker): the per-label expectation `run-manager.ts`'s dispatch-time

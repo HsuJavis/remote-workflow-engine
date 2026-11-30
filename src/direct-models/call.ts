@@ -9,6 +9,7 @@
 // OpenRouter streaming chat-completions request and parses its SSE body itself — through the SAME
 // observed fetch seam and retry loop, and it never throws out of an attempt either (every failure
 // becomes a `piStop`, exactly the pi-ai contract the loop relies on).
+import type { PrimitiveName } from '../primitives/registry.js';
 import { classify } from '@earendil-works/pi-ai/api/typesafe-system-one';
 import { generateImages } from '@earendil-works/pi-ai/api/openrouter-images';
 import type {
@@ -387,7 +388,7 @@ function reasonWord(reason: AttemptReason, status?: number): string {
  *  (an earlier 2xx-then-reset or 429 attempt may have cost the provider something this module
  *  cannot itself read back) rather than silently dropping it. */
 export function primitiveFailedError(
-  kind: 'decide' | 'generateImage' | 'generateAudio',
+  kind: PrimitiveName,
   label: string | undefined,
   reason: AttemptReason,
   attempts: number,
@@ -419,7 +420,7 @@ interface AttemptResult<T> {
 }
 
 async function runWithRetry<T>(
-  kind: 'decide' | 'generateImage' | 'generateAudio',
+  kind: PrimitiveName,
   label: string | undefined,
   timeoutMs: number,
   retries: number,

@@ -14,6 +14,7 @@
 // no longer `queued`/`running`/`suspended` (safe to remove once RunStore shows a terminal status);
 // this is a manual/ops-owned action, not an in-process timer, keeping the kernel free of unproven
 // background-deletion logic.
+import { PRIMITIVES, type PrimitiveTypeCheck } from './primitives/registry.js';
 import Database from 'better-sqlite3';
 import { mkdirSync, existsSync } from 'node:fs';
 import { join, resolve, sep, isAbsolute } from 'node:path';
@@ -764,11 +765,9 @@ export class WorkflowCatalog {
     // admission) — this call site is it.
     const catalogAvailableFor = (provider: string): boolean =>
       catalog.source !== 'static' && catalog.entries.some((e) => e.provider === provider);
-    const primitiveTypeChecks: Array<{ kind: 'agent' | 'decision' | 'image' | 'audio'; specs: Record<string, { model: { default?: unknown; enum?: unknown } }> | undefined }> = [
+    const primitiveTypeChecks: Array<{ kind: 'agent' | PrimitiveTypeCheck; specs: Record<string, { model: { default?: unknown; enum?: unknown } }> | undefined }> = [
       { kind: 'agent', specs: paramsResult.value.agents },
-      { kind: 'decision', specs: paramsResult.value.decisions },
-      { kind: 'image', specs: paramsResult.value.images },
-      { kind: 'audio', specs: paramsResult.value.audio }, // #169
+      ...PRIMITIVES.map((p) => ({ kind: p.typeCheck, specs: paramsResult.value[p.block] })),
     ];
     for (const { kind, specs } of primitiveTypeChecks) {
       for (const [label, spec] of Object.entries(specs ?? {})) {
@@ -893,7 +892,7 @@ export class WorkflowCatalog {
     }
     // v40 Gate 6 delta (DES-271, R-12, TASK-268): a decide()/generateImage() label may be drawn as
     // a stadium node too — accepted, never required (`checkMermaid`'s own v2.primitiveLabels).
-    const primitiveLabels = [...primitives.decide, ...primitives.generateImage, ...primitives.generateAudio];
+    const primitiveLabels = PRIMITIVES.flatMap((p) => primitives[p.name]);
     const diagramCheck = checkMermaid(mermaid, scan.labels, agentDefaults, WorkflowCatalog.MERMAID_LIMITS, { expected: derived.graph, primitiveLabels });
     if (!diagramCheck.ok) {
       // v26 (DES-184, TASK-189): RULE_CODE replaces the old two-way ternary — every `ok:false`

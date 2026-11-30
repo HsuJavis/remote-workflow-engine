@@ -7,6 +7,7 @@
 // that computes the value (one pass, {value, rung} per key) — never inferred afterwards by
 // comparing values, which lies whenever two rungs happen to hold the same value.
 
+import type { PrimitiveBlock } from '../primitives/registry.js';
 import type { Effort, UserOverrides } from './contract.js';
 import type { HarnessDefaults } from '../harness-defaults.js';
 import { codedError } from '../errors.js';
@@ -36,7 +37,7 @@ export type AgentDefaultsSpec = {
 export type Rung = 'override' | 'default' | 'engine';
 
 /** ADMISSION snapshot — run-immutable. */
-export interface RunParams {
+export interface RunParams extends Partial<Record<PrimitiveBlock, Record<string, { model: string; timeoutMs: number; retries: number }>>> {
   model?: string;
   effort?: Effort;
   timeoutMs?: number;
@@ -64,14 +65,9 @@ export interface RunParams {
    *  from `EffectiveCallParams` below so a per-agent `.agents.<label>` slice — and therefore the
    *  `workflow_describe` projection built from it — never grows a copy of the run's args. */
   args?: Record<string, unknown>;
-  /** v40 (DES-271, ARCH-188/189, TASK-268): the pinned run snapshot's per-label `decisions`/`images`
-   *  slice — contract default merged with any run override (RunManager._handleDecideRequest/
-   *  _handleImageRequest, DES-274), one entry per declared `params.decisions`/`params.images` label.
-   *  Absent when the workflow declares neither block. */
-  decisions?: Record<string, { model: string; timeoutMs: number; retries: number }>;
-  images?: Record<string, { model: string; timeoutMs: number; retries: number }>;
-  /** #169: generateAudio()'s per-label slice, same shape as `images`. */
-  audio?: Record<string, { model: string; timeoutMs: number; retries: number }>;
+  // + one optional block per primitive (registry `block`): the pinned run snapshot's per-label
+  // slice — contract default merged with any run override, one entry per declared label; absent
+  // when the workflow does not declare that block.
 }
 
 export interface EffectiveCallParams extends Omit<RunParams, 'provenance' | 'args'> {

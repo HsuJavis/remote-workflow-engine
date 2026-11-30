@@ -19,6 +19,7 @@
 // registration refusal; the refusal moved to admission (run-manager.ts's `start()`), where it can
 // act BEFORE any side effect and is checked against the real, workflow-scoped catalog rather than a
 // script-text regex. This module now checks only PARSE_ERROR.
+import { PRIMITIVE_NAMES } from './primitives/registry.js';
 import * as vm from 'node:vm';
 import { parse } from 'acorn';
 import { checkMeta } from './sandbox/guards.js';
@@ -96,7 +97,7 @@ function parseErrorFor(script: string, err: unknown): ScriptCheckError {
 // v40 (DES-271, ARCH-188/189, TASK-268): `decide`/`generateImage` join the closed set — a renamed
 // alias (`const d = decide; d(...)`) hides the call from `scanPrimitiveCalls` exactly the way it
 // hides an `agent()` call from `scanAgentCalls`.
-const CALLABLE_API_NAMES = new Set(['agent', 'phase', 'parallel', 'pipeline', 'workflow', 'decide', 'generateImage', 'generateAudio']);
+const CALLABLE_API_NAMES = new Set<string>(['agent', 'phase', 'parallel', 'pipeline', 'workflow', ...PRIMITIVE_NAMES]);
 
 /** Minimal estree walk that also hands the visitor the PARENT node and the property key the current
  *  node was reached through (e.g. `'callee'`, `'params'`, `'id'`) — `script-spans.ts`'s own walker
