@@ -13,6 +13,7 @@
 // request shape — all proven against a real local ollama (+ a real stdio MCP server, + real bwrap)
 // in this iteration's evidence. Not supported at all (refused, never silently dropped): WebFetch/
 // WebSearch/Task/NotebookEdit tools, anthropic/* models, a Claude subscription token.
+import { openAiContentPart, type LoadedAttachment } from '../attachments.js';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -731,6 +732,7 @@ export class PiGatewayClient implements GatewayClient {
   async invoke(req: {
     prompt: string; opts: AgentOpts; runId: string; agentId: string; signal?: AbortSignal; workspace?: string;
     assets?: { roots: { workflow: string; global: string }; declared: { skills: string[]; mcp: string[] }; workflow: string };
+    attachments?: LoadedAttachment[];
     onHarness?: (h: HarnessDescriptor, applied?: EffortApplied) => Promise<void>;
     onEvent?: (ev: TranscriptEvent) => void | Promise<void>;
     onUsage?: (cumulative: Tokens) => void;
@@ -749,6 +751,15 @@ export class PiGatewayClient implements GatewayClient {
     }
     if (req.signal?.aborted) {
       return { ok: false, provider: parsed.provider, reason: 'terminal', retryable: false, transport: 'pi', detail: 'aborted by caller before dispatch (run suspended or stopped)' };
+    }
+    const attachments = req.attachments ?? [];
+    if (attachments.length > 0 && req.opts.keepSession === true) {
+      return { ok: false, provider: parsed.provider, reason: 'terminal', retryable: false, transport: 'pi', detail: 'ATTACHMENT_UNSUPPORTED_BY_HARNESS: attachments cannot be combined with keepSession — a kept conversation would carry them into every later turn' };
+    }
+    // ollama's OpenAI-compatible endpoint takes images only
+    const notForOllama = parsed.provider === 'ollama' ? attachments.filter((a) => a.kind !== 'image') : [];
+    if (notForOllama.length > 0) {
+      return { ok: false, provider: parsed.provider, reason: 'terminal', retryable: false, transport: 'pi', detail: `ATTACHMENT_UNSUPPORTED_BY_HARNESS: an ollama model takes image attachments only — ${notForOllama.map((a) => `${a.path} (${a.kind})`).join(', ')} needs an openrouter/* model` };
     }
     const workspace = req.workspace ?? process.cwd();
 
@@ -849,6 +860,7 @@ export class PiGatewayClient implements GatewayClient {
     req: {
       prompt: string; opts: AgentOpts; runId: string; agentId: string; signal?: AbortSignal; workspace?: string;
       assets?: { roots: { workflow: string; global: string }; declared: { skills: string[]; mcp: string[] }; workflow: string };
+      attachments?: LoadedAttachment[];
       onHarness?: (h: HarnessDescriptor, applied?: EffortApplied) => Promise<void>;
       onEvent?: (ev: TranscriptEvent) => void | Promise<void>;
       onUsage?: (cumulative: Tokens) => void;
@@ -1166,6 +1178,7 @@ export class PiGatewayClient implements GatewayClient {
       agentDir,
       tmpDir,
       systemPrompt: piSystemPrompt(req.opts),
+      ...((req.attachments?.length ?? 0) > 0 ? { attachmentParts: req.attachments!.map(openAiContentPart) } : {}),
       ...(req.opts.schema !== undefined ? { schema: req.opts.schema as Record<string, unknown> } : {}),
       tools: mapped.piNames,
       protectedFiles: [...(this._config.confinement?.protectedFiles ?? [])],

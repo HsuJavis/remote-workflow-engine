@@ -1,4 +1,5 @@
 // AgentExecutor (DES-007 / ARCH-004) + AgentTranscriptSink (DES-008 / TASK-010).
+import type { LoadedAttachment } from './attachments.js';
 import Ajv from 'ajv';
 import type { ValidateFunction } from 'ajv';
 import type { AgentOpts, AgentRecord, HarnessDescriptor, HarnessWarning, TranscriptEvent, PriceBook, Caps, Tokens, PrimitiveKind } from './types.js';
@@ -212,6 +213,8 @@ export interface AgentReq {
    *  nothing declared) omits it, which materializes nothing — the same outcome as an empty
    *  `declared` set (DES-154's boundary), never a crash. */
   assets?: { roots: { workflow: string; global: string }; declared: { skills: string[]; mcp: string[] }; workflow: string };
+  /** `opts.attachments`, already read (run-manager) — the bytes the resume key hashed. */
+  attachments?: LoadedAttachment[];
 }
 
 export type AgentOutcome =
@@ -1250,7 +1253,7 @@ export class AgentExecutor implements AgentSpawner {
     // Caps`, threaded by the executor from the RUN'S PIN"). This is that thread; before it, the
     // field existed on both sides and nothing ever filled it.
     const caps = this._pinnedCapsFor(opts.model);
-    const invokePromise = this._gateway.invoke({ prompt, opts, runId: req.runId, agentId: req.agentId, signal: req.signal, workspace: req.workspace, assets: req.assets, onHarness, onEvent, onUsage, ...(caps !== undefined ? { caps } : {}) });
+    const invokePromise = this._gateway.invoke({ prompt, opts, runId: req.runId, agentId: req.agentId, signal: req.signal, workspace: req.workspace, assets: req.assets, ...(req.attachments !== undefined ? { attachments: req.attachments } : {}), onHarness, onEvent, onUsage, ...(caps !== undefined ? { caps } : {}) });
     const aborted = new Promise<'aborted'>((resolve) => {
       req.signal.addEventListener('abort', () => resolve('aborted'), { once: true });
     });

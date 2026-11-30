@@ -2,6 +2,7 @@
 // Narrow invoke(prompt,opts) over the configured provider; bounded timeout -> retry -> null semantics
 // (D-G): a dead/hung/misconfigured provider resolves { ok:false } rather than hanging or throwing.
 // Sole custody of provider API keys lives here (parent-only, never exposed to the sandboxed script).
+import type { LoadedAttachment } from '../attachments.js';
 import type { AgentOpts, Caps, HarnessDescriptor, Tokens, TranscriptEvent } from '../types.js';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import { LiteLLMProxyManager } from './litellm-proxy.js';
@@ -271,6 +272,9 @@ export interface GatewayClient {
      *  store's two scope roots — only `ClaudeAgentSdkGatewayClient` consumes it (selective
      *  materialization); other gateways ignore it, unchanged. Absent -> nothing materialized. */
     assets?: { roots: { workflow: string; global: string }; declared: { skills: string[]; mcp: string[] }; workflow: string };
+    /** agent()'s `attachments`, already read and typed (attachments.ts). A gateway that cannot send
+     *  one of them refuses the call (ATTACHMENT_UNSUPPORTED_BY_HARNESS), never drops it. */
+    attachments?: LoadedAttachment[];
     onHarness?: (h: HarnessDescriptor, applied?: EffortApplied) => Promise<void>;
     /** issue #20: called per live transcript event as the session streams it (before the terminal
      *  result), so agent_log grows and lastActivityAt advances DURING the call. Gateways with no
@@ -631,7 +635,7 @@ export class LiteLLMGatewayClient implements GatewayClient {
     }
   }
 
-  async invoke(req: { prompt: string; opts: AgentOpts; runId: string; agentId: string; signal?: AbortSignal; onHarness?: (h: HarnessDescriptor, applied?: EffortApplied) => Promise<void>;
+  async invoke(req: { prompt: string; opts: AgentOpts; runId: string; agentId: string; signal?: AbortSignal; attachments?: LoadedAttachment[]; onHarness?: (h: HarnessDescriptor, applied?: EffortApplied) => Promise<void>;
     /** v26 (DES-179, ARCH-117): the run's admission-time pinned capability (ARCH-116) — the
      *  `GatewayClient` interface's own field, now actually declared and read here (previously
      *  dropped in silence by structural typing: `AgentExecutor` always sent it). Absent -> `wireEffort`'s
@@ -640,6 +644,9 @@ export class LiteLLMGatewayClient implements GatewayClient {
     // `keepSession` promises the earlier turns of this label are in context; a direct call has none.
     if (req.opts.keepSession === true) {
       return { ok: false, provider: 'unknown', transport: 'direct-fetch', reason: 'terminal', retryable: false, detail: 'SESSION_KEEP_UNSUPPORTED_BY_HARNESS: keepSession needs the pi harness (gateway:"pi"); this gateway sends every call on its own' };
+    }
+    if ((req.attachments?.length ?? 0) > 0) {
+      return { ok: false, provider: 'unknown', transport: 'direct-fetch', reason: 'terminal', retryable: false, detail: 'ATTACHMENT_UNSUPPORTED_BY_HARNESS: attachments need the pi harness (gateway:"pi") or the Claude Agent SDK gateway; this gateway sends text only' };
     }
     // 2026-09-26 (alias mechanism removed, rule 3): no `?? 'default'` fallback — `req.opts.model` is
     // the run's admission-resolved full ref and is never absent by the time a call reaches here

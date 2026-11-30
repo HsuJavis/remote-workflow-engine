@@ -4,6 +4,7 @@
 // observable elsewhere (DES-003 signature). Owns one RunGuard + one SandboxHost per run so caps
 // and in-flight processes never leak across runs; suspend/stop actually abort in-flight agent()
 // calls (AbortSignal) and kill the sandbox child, not just flip the status flag.
+import { loadAttachments, type LoadedAttachment } from './attachments.js';
 import { PRIMITIVE_BLOCKS, PRIMITIVE_NAMES, type PrimitiveName } from './primitives/registry.js';
 import { AUDIO_PRIMITIVE, GENERIC_PRIMITIVE_IMPLS, type MediaPrimitiveImpl, type MediaRunOutcome } from './primitives/media.js';
 import { tmpdir } from 'node:os';
@@ -2874,7 +2875,14 @@ export class RunManager {
     // change which calls a resumed run treats as a cache hit vs. a miss, breaking resume of any run
     // already in flight the moment this field shipped. `agentKey` is recorded separately, below, on
     // `markQueued`/`spawner.run` — entirely outside this key.
-    const key: CallKey = { prompt, opts: { ...rawOpts, label } };
+    // `attachments`: read (contained, capped, typed) BEFORE the replay lookup, so the key hashes the
+    // files' content — a changed file re-runs the call. A call without attachments keeps its key.
+    let attachments: LoadedAttachment[] | undefined;
+    if (rawOpts.attachments !== undefined) attachments = await loadAttachments(entry.workspace, label, rawOpts.attachments);
+    const key: CallKey = {
+      prompt,
+      opts: { ...rawOpts, label, ...(attachments !== undefined ? { attachments: attachments.map((a) => `${a.path}#sha256:${a.sha256}`) } : {}) },
+    };
     if (entry.cachePlan) {
       const cached = entry.cachePlan.replay(callSeq, key);
       if (cached !== MISS) return cached;
@@ -3043,10 +3051,11 @@ export class RunManager {
           // decoupling as the `markQueued` call above.
           agentKey: positional,
           prompt,
-          opts: key.opts,
+          opts: attachments !== undefined ? { ...key.opts, attachments: rawOpts.attachments } : key.opts,
           workspace: entry.workspace,
           signal: entry.abortController.signal,
           ...(assets !== undefined ? { assets } : {}),
+          ...(attachments !== undefined ? { attachments } : {}),
           // v21 (ARCH-068, DES-105, TASK-101): the run-immutable admission-time snapshot — one
           // per run (incl. nested workflow() frames, which share the parent's entry), never
           // re-resolved per call. v24 (TASK-158): narrowed to this call's label above when the

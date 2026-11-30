@@ -241,6 +241,9 @@ export interface AgentOpts {
   /** The author's own system prompt for this agent — replaces the harness default entirely.
    *  Author-locked (written in the script, never overridable by a caller). */
   systemPrompt?: string;
+  /** Workspace files handed to the model with the prompt (images, PDFs, audio, video), typed by
+   *  their own bytes. Author-locked; the paths themselves may be computed at run time. */
+  attachments?: string[];
   model?: string;
   effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   /** issue #24/#22: per-call total timeout in ms. Overrides the gateway's configured default in BOTH
