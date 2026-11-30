@@ -247,6 +247,26 @@
   （規則同 `images`）。花費以 OpenRouter 回報的實際金額為準，拿不到時記為 unpriced（`budgetEnforceable.usd`
   變 false），不會當成 $0。並行與 `generateImage()` 共用 `imageSlots`。輸出含 audio／video 的模型不能給
   `agent()` 用，在註冊、`overrides` 與 run 啟動時都會以 `MODEL_TYPE_MISMATCH` 拒絕。
+  語音對話模型（例如 `openrouter/openai/gpt-audio-mini`）加 `voice` 會用語音回答，檔案是 24 kHz 單聲道 wav、
+  `text` 是說出的內容；`inputAudio` 可帶一個 workspace 音檔給模型聽（語音轉語音）。
+- **其他多模態 primitive**（都只走 openrouter、各自宣告一個 `meta.params.<block>.<label>`、花費以 OpenRouter
+  回報的實際金額為準，拿不到時記為 unpriced）：
+  - `embed(label, {input})` → `{vectors, dimensions}`（`embeddings`；1–128 段文字）
+  - `rerank(label, {query, documents, topN?})` → `{results:[{index, score}]}`（`rerank`；最相關的排前面）
+  - `transcribe(label, {audio, language?, prompt?})` → `{text}`（`transcriptions`；workspace 音檔 ≤ 25 MB）
+  - `generateSpeech(label, {text, voice?, format?, instructions?, outDir?})` → `{files}`（`speech`；文字轉語音，
+    wav 或 mp3；這個端點不回報費用，一律記為 unpriced）
+  - `generateVideo(label, {prompt, duration?, resolution?, aspectRatio?, audio?, firstFrame?, outDir?})` → `{files}`
+    （`videos`；非同步任務：送出、每 10 秒查狀態、完成後下載，全部算在該 label 的 `timeoutMs` 內；run 在任務
+    進行中被暫停，恢復時會重新送出並再付一次費）
+  腳本自己定義了同名的變數或參數（例如 `const embed = ...`）時，那個名字就是腳本自己的，不會被當成 primitive。
+- **agent() 的 attachments**：`agent(label, {prompt, attachments: [路徑, ...]})` 把 workspace 裡的圖片、PDF、
+  音訊、影片（最多 8 個，每個 ≤ 20 MB、合計 ≤ 32 MB，依內容判斷類型）連同 prompt 交給模型。pi harness 搭配
+  `openrouter/*` 模型四種都能送（`ollama/*` 只能送圖片）；Claude Agent SDK 只能送圖片和 PDF。送不出去的檔案會讓
+  那次呼叫失敗（`ATTACHMENT_UNSUPPORTED_BY_HARNESS`），不會默默略過。呼叫端不能覆寫（locked key）。
+- **agent() 的 schema 與 systemPrompt**：給了 `schema`（根必須是 `type:'object'`）時，agent 會拿到一個
+  `StructuredOutput` 工具，必須呼叫它交出答案，`agent()` 直接回傳那個物件；prompt 不會被改寫。
+  `systemPrompt` 是作者自訂的系統提示詞（locked key），會取代 harness 預設的那一段。
 
 共 **48 個** MCP 工具（權威清單見 `src/tool-specs.ts`）。
 
@@ -582,8 +602,7 @@ curl -s -X POST http://127.0.0.1:8787/mcp \
 10. **腳本本文只有一個出口，且對非擁有者遮蔽**：能回傳腳本本文的工具只有 `workflow_source`（需要 `author` 角色）。啟用 auth 後，它對非擁有者回傳 `scriptWithheld:true`、不含腳本本文；擁有者/admin 仍可看到完整腳本。`workflow_describe`／`workflow_list`／`/api/workflows*`／儀表板**在設計上就不含**腳本本文，不論身份。`auth.enabled:false`（單人本機部署的預設）沒有「非擁有者」這個概念——任何人都能透過 `workflow_source` 看到完整腳本。
 11. **SSRF-safe seedRef**：`seedRef:{repoUrl,sha}` 由 `HardenedSeedRefFetcher` 拉取；URL 必須匹配 `seedRefAllowlist`，否則 `SEEDREF_EGRESS_DENIED`；省略 allowlist 則全部 `SEEDREF_DISABLED`（fail-closed）；hardened git subprocess，不轉 shell。
 12. **角色（`principals`）fail-closed**：有效角色只有四種——`admin`/`author`/`user`/`none`；`rwe.config.json` 的 `principals` 角色字串打錯（不在這四者之中）→ 開機直接拒絕啟動，不會靜默退回任何角色。整個鍵省略、或某個已驗證呼叫者未列名（也沒有 `"*"` 萬用列）時，**一律是 `none`＝待核准**：每個工具都回 `ACCOUNT_PENDING_APPROVAL`，直到 admin 用 `principal_set_role` 或 dashboard 授予角色；開機那行 `auth:` log 如實顯示（ADR-028）。詳見 DEPLOY.md「角色（`principals`）——啟用 auth 前一定要讀」一節。`workspace_push({kind:"mcp"})` 的 `http` transport 同理受 `mcpEgressAllowlist` fail-closed：省略/不匹配 → `EGRESS_DENIED`，探測次數為零；`stdio` transport（`config.type:"stdio"`）與 `scope:'global'` 的推送都需要 `admin`，其他角色一律 `FORBIDDEN_ROLE`、不會探測也不會啟動任何子行程。
-13. **`harness.prompt` 就是這次呼叫實際送出的原始字串，沒有隱藏的伺服器端系統提示詞**：`agent()` 沒有任何伺服器端可套用的 system prompt 層——`harness.prompt`＝腳本自帶的 `prompt`，有覆寫時再接上框住的 `appendPrompt`（`<user-instructions untrusted="true">…</user-instructions>`），沒有任何東西會在寫入逐字稿前被剔除。這一段線上回應（MCP `run_agent_log` 與 `GET /api/runs/:id/agents/:agentId` 皆同）任何人（含擁有者）都看得到完整內容，因為根本沒有需要遮蔽的東西。實測（本機模型 `qwen2.5:7b`，appendPrompt 覆寫 `"Also mention the word BANANA."`）：`harness.prompt` 回傳
-   `"Say hello in one short sentence.\n\n<user-instructions untrusted=\"true\">\nAlso mention the word BANANA.\n</user-instructions>"`，`harness` 物件裡沒有 `systemPrompt` 這個鍵。作者若要為某個 agent 準備固定的系統提示詞，寫進腳本自己的 `prompt` 參數即可（見 `workflow_authoring_guide` 的「Prompt layering」一節）。
+13. **`harness.prompt` 就是這次呼叫實際送出的 user prompt**：`harness.prompt`＝腳本自帶的 `prompt`，有覆寫時再接上框住的 `appendPrompt`（`<user-instructions untrusted="true">…</user-instructions>`），沒有任何東西會在寫入逐字稿前被剔除。作者可以用 `agent()` 的 `systemPrompt` 選項設定系統提示詞（呼叫端不能覆寫）；它不在 `harness.prompt` 裡。各 harness 會在它前後加固定的字：Claude CLI 在前面加一行 agent 身分，pi 在後面附上工作目錄；帶 `schema` 時 pi 另外附一句要求呼叫 `StructuredOutput` 工具的指示。`attachments` 的檔案內容（base64）不會寫進 `harness.prompt` 或逐字稿。
 
 ## 已知限制
 
