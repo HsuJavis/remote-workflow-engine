@@ -162,6 +162,35 @@ export function validateEmbedInput(label: string, opts: unknown): { input: strin
   return { input: input as string[] };
 }
 
+/** rerank(): bounds on the query, the document list and its total text. */
+export const MAX_RERANK_QUERY_BYTES = 16_384;
+export const MAX_RERANK_DOCUMENTS = 256;
+export const MAX_RERANK_DOCUMENT_BYTES = 1_048_576;
+
+/** rerank()'s closed `{query, documents, topN?}` — a non-empty query, 1..256 non-empty document
+ *  strings, and an optional integer `topN` in 1..documents.length. */
+export function validateRerankInput(label: string, opts: unknown): { query: string; documents: string[]; topN: number | undefined } {
+  if (!isPlainObject(opts)) invalid('rerank', label, 'opts', 'must be an object');
+  assertClosedKeys(label, 'rerank', opts, ['query', 'documents', 'topN']);
+  const query = opts['query'];
+  if (typeof query !== 'string' || query.length === 0) invalid('rerank', label, 'query', 'must be a non-empty string');
+  if (Buffer.byteLength(query) > MAX_RERANK_QUERY_BYTES) invalid('rerank', label, 'query', `exceeds ${MAX_RERANK_QUERY_BYTES} bytes`);
+  const documents = opts['documents'];
+  if (!Array.isArray(documents) || documents.length === 0) invalid('rerank', label, 'documents', 'must be a non-empty array of strings');
+  if (documents.length > MAX_RERANK_DOCUMENTS) invalid('rerank', label, 'documents', `must have at most ${MAX_RERANK_DOCUMENTS} entries`);
+  let bytes = 0;
+  for (const [i, d] of documents.entries()) {
+    if (typeof d !== 'string' || d.length === 0) invalid('rerank', label, `documents[${i}]`, 'must be a non-empty string');
+    bytes += Buffer.byteLength(d);
+  }
+  if (bytes > MAX_RERANK_DOCUMENT_BYTES) invalid('rerank', label, 'documents', `exceeds ${MAX_RERANK_DOCUMENT_BYTES} bytes in total`);
+  const topN = opts['topN'];
+  if (topN !== undefined && (typeof topN !== 'number' || !Number.isInteger(topN) || topN < 1 || topN > documents.length)) {
+    invalid('rerank', label, 'topN', `must be an integer from 1 to ${documents.length} (the number of documents)`);
+  }
+  return { query, documents: documents as string[], topN: topN as number | undefined };
+}
+
 /** Rejects (IMAGE_PATH_REFUSED, reason 'escape') any outDir that could resolve outside the
  *  workspace — checked on the RAW string (never `path.normalize`d first: `normalize('a/../b')`
  *  collapses to `'b'`, which would silently hide the escape). A lone `'.'` segment (anywhere,
