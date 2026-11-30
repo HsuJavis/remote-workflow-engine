@@ -1,4 +1,6 @@
 // RunGuard (DES-002). Single-authority caps + budget accounting, shared by orchestration and the agent spawner.
+import { PRIMITIVES } from './primitives/registry.js';
+const WIRE_COST_ONLY = new Set<string>(PRIMITIVES.filter((p) => p.wireCostOnly).map((p) => p.kind));
 import { AgentCapError, BudgetExceededError, codedError } from './errors.js';
 import type { Budget, BookEntry, FourRates, PrimitiveKind, RunUsage, Tokens, TranscriptEvent } from './types.js';
 
@@ -31,7 +33,7 @@ export function priceCall(tokens: Tokens, rates: FourRates | null): number | nul
 export function primitivePriceKnowable(entry: BookEntry | undefined, kind: PrimitiveKind): boolean {
   // #169: generateAudio() is priced by the wire's own `usage.cost` only — the catalog prices audio
   // models at 0/0 tokens (they bill per clip), so no catalog rate can ever price one.
-  if (kind === 'audio') return false;
+  if (WIRE_COST_ONLY.has(kind)) return false;
   const rates = entry?.price;
   if (rates === null || rates === undefined || !Number.isFinite(rates.in)) return false;
   if (kind === 'decide') return Number.isFinite(rates.out);

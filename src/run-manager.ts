@@ -5,7 +5,7 @@
 // and in-flight processes never leak across runs; suspend/stop actually abort in-flight agent()
 // calls (AbortSignal) and kill the sandbox child, not just flip the status flag.
 import { PRIMITIVE_BLOCKS, PRIMITIVE_NAMES, type PrimitiveName } from './primitives/registry.js';
-import { AUDIO_PRIMITIVE, type MediaPrimitiveImpl, type MediaRunOutcome } from './primitives/media.js';
+import { AUDIO_PRIMITIVE, GENERIC_PRIMITIVE_IMPLS, type MediaPrimitiveImpl, type MediaRunOutcome } from './primitives/media.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdirSync, realpathSync } from 'node:fs';
@@ -2375,6 +2375,7 @@ export class RunManager {
       onDecideRequest: (msg, phase) => this._handleDecideRequest(runId, msg, msg.callSeq, '', phase),
       onImageRequest: (msg, phase) => this._handleImageRequest(runId, msg, msg.callSeq, '', phase),
       onAudioRequest: (msg, phase) => this._handleAudioRequest(runId, msg, msg.callSeq, '', phase),
+      onPrimitiveRequest: (msg, phase) => this._handleGenericPrimitive(runId, msg, msg.callSeq, '', phase),
       onPhase: (title) => { this._runs.get(runId)?.phases.push({ title, ts: this._clock.isoNow() }); },
       onBudgetSnapshot: () => this._budgetSnapshotFor(runId),
       currentPhase: () => this._currentPhaseFor(runId),
@@ -2786,6 +2787,10 @@ export class RunManager {
       onAudioRequest: (msg, phase) => {
         if (generation.aborted) throw new Error(`run ${runId}: generateAudio() from a suspended/stopped nested workflow() frame`);
         return this._handleAudioRequest(runId, msg, frameBase + msg.callSeq, framePathKey, phase, childParams);
+      },
+      onPrimitiveRequest: (msg, phase) => {
+        if (generation.aborted) throw new Error(`run ${runId}: ${msg.name}() from a suspended/stopped nested workflow() frame`);
+        return this._handleGenericPrimitive(runId, msg, frameBase + msg.callSeq, framePathKey, phase, childParams);
       },
       // v26 (DES-175): a nested frame with no phase() of its own inherits the PARENT's lane — same
       // closure, same runId, as the top-level host (`_newSandbox`) gets.
@@ -3553,6 +3558,20 @@ export class RunManager {
     return this._handleMediaPrimitive(runId, AUDIO_PRIMITIVE, msg.label, { prompt: msg.prompt, outDir: msg.outDir }, callSeq, framePath, phase, frameParams);
   }
 
+  /** A `{t:'primitive'}` call: the named primitive's implementation through the shared handler. */
+  private async _handleGenericPrimitive(
+    runId: string,
+    msg: { callSeq: number; name: string; label: string; opts: unknown },
+    callSeq: number,
+    framePath = '',
+    phase?: { title: string; index: number },
+    frameParams?: RunParams,
+  ): Promise<unknown> {
+    const impl = Object.hasOwn(GENERIC_PRIMITIVE_IMPLS, msg.name) ? GENERIC_PRIMITIVE_IMPLS[msg.name] : undefined;
+    if (impl === undefined) throw codedError('INTERNAL_ERROR', `INTERNAL_ERROR: no ${msg.name}() primitive on this engine`, {});
+    return this._handleMediaPrimitive(runId, impl, msg.label, msg.opts, callSeq, framePath, phase, frameParams);
+  }
+
   /** The shared handler for the OpenRouter-direct primitives built on `MediaPrimitiveImpl`
    *  (generateAudio() and every primitive added after it). Order, and every failure surface:
    *  declared spec -> input validation (refused) -> optional outDir resolve (refused) -> resume
@@ -3564,7 +3583,7 @@ export class RunManager {
     runId: string,
     impl: MediaPrimitiveImpl<I, O, V>,
     label: string,
-    rawInput: Record<string, unknown>,
+    rawInput: unknown,
     callSeq: number,
     framePath = '',
     phase?: { title: string; index: number },

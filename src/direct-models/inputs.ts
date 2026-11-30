@@ -140,6 +140,28 @@ export function validateAudioInput(label: string, opts: unknown): { prompt: stri
   return { prompt, outDir };
 }
 
+/** embed(): at most this many texts per call, and this many bytes of text in total. */
+export const MAX_EMBED_INPUTS = 128;
+export const MAX_EMBED_INPUT_BYTES = 1_048_576;
+
+/** embed()'s closed `{input}` — one non-empty string, or a non-empty array of them. Always
+ *  normalized to an array (a single string is a one-item list). */
+export function validateEmbedInput(label: string, opts: unknown): { input: string[] } {
+  if (!isPlainObject(opts)) invalid('embed', label, 'opts', 'must be an object');
+  assertClosedKeys(label, 'embed', opts, ['input']);
+  const raw = opts['input'];
+  const input = typeof raw === 'string' ? [raw] : raw;
+  if (!Array.isArray(input) || input.length === 0) invalid('embed', label, 'input', 'must be a non-empty string or a non-empty array of strings');
+  if (input.length > MAX_EMBED_INPUTS) invalid('embed', label, 'input', `must have at most ${MAX_EMBED_INPUTS} entries`);
+  let bytes = 0;
+  for (const [i, t] of input.entries()) {
+    if (typeof t !== 'string' || t.length === 0) invalid('embed', label, `input[${i}]`, 'must be a non-empty string');
+    bytes += Buffer.byteLength(t);
+  }
+  if (bytes > MAX_EMBED_INPUT_BYTES) invalid('embed', label, 'input', `exceeds ${MAX_EMBED_INPUT_BYTES} bytes in total`);
+  return { input: input as string[] };
+}
+
 /** Rejects (IMAGE_PATH_REFUSED, reason 'escape') any outDir that could resolve outside the
  *  workspace — checked on the RAW string (never `path.normalize`d first: `normalize('a/../b')`
  *  collapses to `'b'`, which would silently hide the escape). A lone `'.'` segment (anywhere,

@@ -37,6 +37,8 @@ export const MAX_DECIDE_RESPONSE_BYTES = 1_048_576;
 export const MAX_IMAGE_RESPONSE_BYTES = 33_554_432;
 /** #169: a 30 s Lyria clip is ~1 MB of base64 in one SSE chunk; the image cap leaves ample room. */
 export const MAX_AUDIO_RESPONSE_BYTES = 33_554_432;
+/** embed(): 128 inputs × a few thousand floats each fits well under this. */
+export const MAX_EMBED_RESPONSE_BYTES = 33_554_432;
 export const IMAGE_USAGE_INCLUDE = true; // Gate 7.5 may flip; not a key
 
 export interface AttemptObservation {
@@ -677,4 +679,61 @@ export async function runAudio(
     },
   );
   return { audio: value.audio, text: value.text, attempts, providerMsTotal, backoffMsTotal, spends };
+}
+
+/** embed()'s response, checked: one finite-number vector per input, all the same length, in input
+ *  order (`data[].index`). `null` for anything else. */
+export function parseEmbeddings(body: unknown, count: number): { vectors: number[][]; tokens?: Tokens } | null {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
+  const { data, usage } = body as { data?: unknown; usage?: unknown };
+  if (!Array.isArray(data) || data.length !== count) return null;
+  const vectors: (number[] | undefined)[] = new Array(count);
+  for (const [pos, row] of data.entries()) {
+    const { embedding, index } = (row ?? {}) as { embedding?: unknown; index?: unknown };
+    const at = typeof index === 'number' && Number.isInteger(index) ? index : pos;
+    if (at < 0 || at >= count || vectors[at] !== undefined) return null;
+    if (!Array.isArray(embedding) || embedding.length === 0 || !embedding.every((x) => typeof x === 'number' && Number.isFinite(x))) return null;
+    vectors[at] = embedding as number[];
+  }
+  const dims = vectors[0]!.length;
+  if (vectors.some((v) => v === undefined || v.length !== dims)) return null;
+  const u = usage !== null && typeof usage === 'object' && !Array.isArray(usage) ? (usage as Record<string, unknown>) : undefined;
+  const tokens = u !== undefined && u['prompt_tokens'] !== undefined ? { input: finiteCount(u['prompt_tokens']), output: 0, cacheRead: 0, cacheWrite: 0 } : undefined;
+  return { vectors: vectors as number[][], ...(tokens !== undefined ? { tokens } : {}) };
+}
+
+/** embed()'s provider call — OpenRouter `POST /embeddings` (JSON in, JSON out; the seam reads the
+ *  body's `usage.cost`). A 2xx body that does not hold one valid vector per input is `malformed`
+ *  (not retried). `model` is the OpenRouter model id (no `openrouter/` prefix). */
+export async function runEmbed(
+  req: { model: string; input: string[]; timeoutMs: number; retries: number; runSignal: AbortSignal; label?: string },
+  deps: DirectDeps,
+): Promise<{ vectors: number[][]; attempts: number; providerMsTotal: number; backoffMsTotal: number; spends: FailedSpend[] }> {
+  const body = JSON.stringify({ model: req.model, input: req.input, encoding_format: 'float' });
+  const { value, attempts, providerMsTotal, backoffMsTotal, spends } = await runWithRetry(
+    'embed',
+    req.label,
+    req.timeoutMs,
+    req.retries,
+    req.runSignal,
+    deps,
+    MAX_EMBED_RESPONSE_BYTES,
+    async (fetchImpl, signal) => {
+      try {
+        const res = await fetchImpl(`${OPENROUTER_BASE_URL}/embeddings`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${deps.resolveKey() ?? ''}`, 'content-type': 'application/json' },
+          body,
+          signal,
+        });
+        if (!res.ok) return { piStop: 'error', hasOutput: false, malformed: false, value: [] as number[][] };
+        const parsed = parseEmbeddings(await res.json(), req.input.length);
+        if (parsed === null) return { piStop: 'stop', hasOutput: true, malformed: true, value: [] as number[][] };
+        return { piStop: 'stop', hasOutput: true, malformed: false, value: parsed.vectors, ...(parsed.tokens !== undefined ? { tokens: parsed.tokens } : {}) };
+      } catch {
+        return { piStop: 'error', hasOutput: false, malformed: false, value: [] as number[][] };
+      }
+    },
+  );
+  return { vectors: value, attempts, providerMsTotal, backoffMsTotal, spends };
 }

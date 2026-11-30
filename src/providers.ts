@@ -13,6 +13,7 @@
 // `checkModelRef`'s catalog-existence arm takes an already-fetched `ModelCatalogSnapshot` (data, not
 // a promise) — the live/last-good/static fetch itself happens elsewhere (ModelBook), keeping this
 // file itself I/O-free.
+import type { PrimitiveTypeCheck } from './primitives/registry.js';
 import { STATIC_ANTHROPIC_RATES, anthropicCanonicalKey } from './models/model-catalog.js';
 import type { ModelType, ModelTypeSource } from './models/model-catalog.js';
 
@@ -235,6 +236,12 @@ export function checkModelRef(ref: unknown, catalog: ModelCatalogSnapshot = EMPT
  *  entry's `modalities.out`): ok iff it includes `'image'`, whatever `modelType` says. A hand-built
  *  row from before this delta carries no `modalitiesOut` at all — falls back to the pre-delta
  *  `modelType === 'image-gen'` rule so no pre-existing caller/test changes. */
+/** The primitives whose model must OUTPUT a given catalog modality (OpenRouter's own word first);
+ *  a row with no catalogued modalities falls back to its `modelType`. */
+const MODALITY_RULES: Partial<Record<PrimitiveTypeCheck, { modalities: readonly string[]; modelType: ModelType }>> = {
+  embedding: { modalities: ['embeddings', 'embedding'], modelType: 'embedding' },
+};
+
 const REQUIRED_MODEL_TYPE: Record<'agent' | 'decision', ModelType> = {
   agent: 'chat',
   decision: 'decision',
@@ -251,7 +258,7 @@ const NON_TEXT_AGENT_OUTPUTS: readonly string[] = ['audio', 'video'];
  *  'text-output'), checked BEFORE the unverified-modelType warning arm: the modalities are catalog
  *  evidence even when the modelType itself is only a guess. */
 export function checkPrimitiveModelType(
-  kind: 'agent' | 'decision' | 'image' | 'audio',
+  kind: 'agent' | PrimitiveTypeCheck,
   label: string,
   model: string,
   row: { modelType: ModelType; modelTypeSource: ModelTypeSource; modalitiesOut?: readonly string[] } | undefined,
@@ -259,7 +266,7 @@ export function checkPrimitiveModelType(
 ):
   | { ok: true }
   | { ok: true; warning: { code: 'MODEL_TYPE_UNVERIFIED'; label: string; model: string; modelTypeSource: string } }
-  | { ok: false; code: 'MODEL_TYPE_MISMATCH'; label: string; model: string; actual: ModelType; required: ModelType | 'image-output' | 'audio-output' | 'text-output' } {
+  | { ok: false; code: 'MODEL_TYPE_MISMATCH'; label: string; model: string; actual: ModelType; required: ModelType | 'image-output' | 'audio-output' | 'text-output' | `${string}-output` } {
   if (!catalogAvailable || row === undefined) return { ok: true };
   if (kind === 'agent' && row.modalitiesOut !== undefined && row.modalitiesOut.some((m) => NON_TEXT_AGENT_OUTPUTS.includes(m))) {
     return { ok: false, code: 'MODEL_TYPE_MISMATCH', label, model, actual: row.modelType, required: 'text-output' };
@@ -281,7 +288,12 @@ export function checkPrimitiveModelType(
     if (row.modalitiesOut !== undefined ? row.modalitiesOut.includes('audio') : row.modelType === 'tts') return { ok: true };
     return { ok: false, code: 'MODEL_TYPE_MISMATCH', label, model, actual: row.modelType, required: 'audio-output' };
   }
-  const required = REQUIRED_MODEL_TYPE[kind];
+  const rule = MODALITY_RULES[kind as keyof typeof MODALITY_RULES];
+  if (rule !== undefined) {
+    if (row.modalitiesOut !== undefined ? rule.modalities.some((m) => row.modalitiesOut!.includes(m)) : row.modelType === rule.modelType) return { ok: true };
+    return { ok: false, code: 'MODEL_TYPE_MISMATCH', label, model, actual: row.modelType, required: `${rule.modalities[0]}-output` };
+  }
+  const required = REQUIRED_MODEL_TYPE[kind as 'agent' | 'decision'];
   if (row.modelType !== required) {
     return { ok: false, code: 'MODEL_TYPE_MISMATCH', label, model, actual: row.modelType, required };
   }

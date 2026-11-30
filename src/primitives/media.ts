@@ -5,8 +5,8 @@
 import type { PrimitiveKind, AudioFile, ImageFile } from '../types.js';
 import type { PrimitiveBlock, PrimitiveName } from './registry.js';
 import type { DirectDeps, FailedSpend } from '../direct-models/call.js';
-import { runAudio } from '../direct-models/call.js';
-import { validateAudioInput } from '../direct-models/inputs.js';
+import { runAudio, runEmbed } from '../direct-models/call.js';
+import { validateAudioInput, validateEmbedInput } from '../direct-models/inputs.js';
 import { writeAudio } from '../direct-models/image-files.js';
 
 /** What every provider call reports back, whatever it produced. */
@@ -31,7 +31,7 @@ export interface MediaPrimitiveImpl<I, O extends MediaRunOutcome, V> {
   kind: PrimitiveKind;
   block: PrimitiveBlock;
   /** Closed-key, typed input check; throws a coded `PRIMITIVE_INPUT_INVALID`/`*_PATH_REFUSED`. */
-  validate(label: string, raw: Record<string, unknown>): I;
+  validate(label: string, raw: unknown): I;
   /** Present iff the primitive writes files: the (unresolved) outDir the input asks for. */
   outDir?(input: I): string | undefined;
   /** What the resume key hashes — the input as the script gave it (a file input by content hash). */
@@ -60,4 +60,22 @@ export const AUDIO_PRIMITIVE: MediaPrimitiveImpl<AudioInput, AudioOutcome, { fil
     return written === null ? null : { files: [written], text: outcome.text };
   },
   files: (value) => value.files,
+};
+
+type EmbedOutcome = Awaited<ReturnType<typeof runEmbed>>;
+
+/** embed(label, { input }) -> { vectors, dimensions } — one vector per input text, in order. */
+export const EMBED_PRIMITIVE: MediaPrimitiveImpl<{ input: string[] }, EmbedOutcome, { vectors: number[][]; dimensions: number }> = {
+  name: 'embed',
+  kind: 'embed',
+  block: 'embeddings',
+  validate: (label, raw) => validateEmbedInput(label, raw),
+  keyInputs: (input) => ({ input: input.input }),
+  run: (input, s, deps) => runEmbed({ model: s.model, input: input.input, timeoutMs: s.timeoutMs, retries: s.retries, runSignal: s.runSignal, label: s.label }, deps),
+  finish: async (outcome) => (outcome.vectors.length === 0 ? null : { vectors: outcome.vectors, dimensions: outcome.vectors[0]!.length }),
+};
+
+/** The primitives reached through the generic `{t:'primitive'}` IPC message, by script name. */
+export const GENERIC_PRIMITIVE_IMPLS: Readonly<Record<string, MediaPrimitiveImpl<any, any, any>>> = {
+  embed: EMBED_PRIMITIVE,
 };

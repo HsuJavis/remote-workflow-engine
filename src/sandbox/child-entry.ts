@@ -300,6 +300,18 @@ async function main(msg: StartMsg): Promise<void> {
       }
       return result;
     },
+    // Every primitive after generateAudio(): one generic message, the same callSeq counter and
+    // pending map; the options object goes whole (its keys are checked on the parent side).
+    async callPrimitive(name: string, label: string, opts?: unknown): Promise<unknown> {
+      const callSeq = nextCallSeq++;
+      const result = new Promise<unknown>((resolve, reject) => pendingAgent.set(callSeq, { resolve, reject }));
+      const sent = trySend({ t: 'primitive', runId: msg.runId, callSeq, name, label, opts: opts ?? {} });
+      if (sent !== true) {
+        pendingAgent.delete(callSeq);
+        throw Object.assign(new Error(sent.message), { name: sent.code, code: sent.code });
+      }
+      return result;
+    },
     // Issue #161 B2: `msg.args` crossed host.ts's own 'start' send, which re-encoded any true
     // own-key `undefined` the host side had just decoded from a nested workflow() request (or, for
     // a top-level run, args that were never an issue in the first place — decode is a no-op then).

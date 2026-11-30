@@ -10,6 +10,7 @@
 //
 // `docs/AUTHORING.md` is generated from this SAME builder by scripts/gen-authoring-md.ts — never
 // hand-edited (tests/unit/authoring-md-generated.test.ts is the diff lock).
+import { PRIMITIVE_NAMES } from './primitives/registry.js';
 import { LOCKED_KEYS, TUNABLE_KEYS, MAX_PRIMITIVE_RETRIES, type Effort } from './params/contract.js';
 // v40 (DES-267, ARCH-183, TASK-263): the retry-after cap the backoff formula below is bound by —
 // read from the module that enforces it, same "never re-type a protocol constant" convention this
@@ -132,6 +133,8 @@ export const EXAMPLE_IMAGE_MODEL = 'openrouter/google/gemini-2.5-flash-image';
 // #169: generateAudio()'s example ref — OpenRouter's Lyria clip model (output ["audio","text"]),
 // verified live against the streaming chat-completions endpoint generateAudio() calls.
 export const EXAMPLE_AUDIO_MODEL = 'openrouter/google/lyria-3-clip-preview';
+/** embed()'s example ref — an embeddings-output model (output ["embeddings"]) on OpenRouter. */
+export const EXAMPLE_EMBED_MODEL = 'openrouter/perplexity/pplx-embed-v1-0.6b';
 
 /** issue #154 B4 + #153 L2: picks the example model ref for the harness actually in scope at render
  *  time — `undefined` (the static `docs/AUTHORING.md`, built once before any host boots, same "can't
@@ -909,17 +912,17 @@ function roleAssetMatrixRows(): string {
 // v41 (DES-276, ARCH-194, TASK-279): adds `aborted` (a run_suspend/run_stop cutoff mid-attempt);
 // `write` was already present.
 const PRIMITIVE_FAILED_GRAMMAR =
-  "`^(decide|generateImage|generateAudio) '[A-Za-z_][\\w-]*' failed: (HTTP \\d{3}|timeout|network|no_output|malformed|response_too_large|write|aborted) after \\d+ attempts?$`";
+  '`^(' + PRIMITIVE_NAMES.join('|') + ") '[A-Za-z_][\\w-]*' failed: (HTTP \\d{3}|timeout|network|no_output|malformed|response_too_large|write|aborted) after \\d+ attempts?$`";
 
 /** v40 (DES-276, ARCH-194, TASK-273): decide()/generateImage() — declaration shape, call
  *  signature/return shape, the v40 error codes (one cause + one fix line each), the
  *  PRIMITIVE_FAILED grammar, the bool idiom, the wall-time bound, and suggested defaults. */
 function decideImageSectionBody(): string {
   return (
-    'Three more sandbox globals dispatch a single OpenRouter call each, outside the `agent()` harness ' +
+    'More sandbox globals dispatch a single OpenRouter call each, outside the `agent()` harness ' +
       'loop (no tools, no conversation turns) — a yes/no or structured judgment (`decide`), an ' +
-      'image from a prompt and optional input images (`generateImage`), or an audio clip from a ' +
-      'prompt (`generateAudio`):\n\n' +
+      'image from a prompt and optional input images (`generateImage`), an audio clip from a ' +
+      'prompt (`generateAudio`), or embedding vectors for texts (`embed`):\n\n' +
       "- `await decide(label, { state, questions })` → `{ answers }` — `state` is a plain JSON object " +
       "(your context); `questions` is `{ <id>: { type: 'bool'|'choice'|'score', instructions, criteria } }` " +
       "(bool: `criteria: {true, false}`; choice: `criteria` a map of option -> description; score: " +
@@ -938,37 +941,43 @@ function decideImageSectionBody(): string {
       "it sang, or `<instrumental>`). Same resume rule as `generateImage()`. A model whose output " +
       "modalities include `'audio'` must be called through `generateAudio()` — declaring it for " +
       '`agent()` is refused `MODEL_TYPE_MISMATCH` at registration, because `agent()` returns text ' +
-      'only and the audio would be lost.\n\n' +
+      'only and the audio would be lost.\n' +
+      "- `await embed(label, { input })` → `{ vectors, dimensions }` — `input` is one non-empty string " +
+      "or an array of 1–128 of them (≤ 1 MiB of text in total); `vectors[i]` is the embedding of " +
+      '`input[i]` (an array of `dimensions` numbers), always a list, even for a single string. The ' +
+      "model must be an embeddings-output model (models_list `modelType:'embedding'`). Each call is " +
+      "charged the provider's own reported cost.\n\n" +
       'Each needs its OWN declaration block — `meta.params.decisions.<label>` for `decide()`, ' +
       '`meta.params.images.<label>` for `generateImage()`, `meta.params.audio.<label>` for ' +
-      '`generateAudio()` — the SAME "no implicit engine default" ' +
+      '`generateAudio()`, `meta.params.embeddings.<label>` for `embed()` — the SAME "no implicit engine default" ' +
       "shape as `meta.params.agents.<label>`: `model`/`timeoutMs`/`retries` all REQUIRED with a " +
-      '`.default` (no `effort`; none of the three takes one):\n\n' +
+      '`.default` (no `effort`; none of them takes one):\n\n' +
       '```js\n' +
       'params: {\n' +
       `  decisions: { ready: { model: { type: 'string', default: '${EXAMPLE_DECISION_MODEL}' }, timeoutMs: { type: 'number', default: 5000 }, retries: { type: 'number', default: 2 } } },\n` +
       `  images: { poster: { model: { type: 'string', default: '${EXAMPLE_IMAGE_MODEL}' }, timeoutMs: { type: 'number', default: 120000 }, retries: { type: 'number', default: 0 } } },\n` +
       `  audio: { jingle: { model: { type: 'string', default: '${EXAMPLE_AUDIO_MODEL}' }, timeoutMs: { type: 'number', default: 180000 }, retries: { type: 'number', default: 0 } } },\n` +
+      `  embeddings: { vec: { model: { type: 'string', default: '${EXAMPLE_EMBED_MODEL}' }, timeoutMs: { type: 'number', default: 30000 }, retries: { type: 'number', default: 1 } } },\n` +
       '}\n' +
       '```\n\n' +
       // declared<=>used + provider gate.
-      'Every `decide()`/`generateImage()`/`generateAudio()` label must have a matching ' +
-      '`decisions`/`images`/`audio` entry and ' +
+      'Every `decide()`/`generateImage()`/`generateAudio()`/`embed()` label must have a matching ' +
+      '`decisions`/`images`/`audio`/`embeddings` entry and ' +
       'vice versa, the SAME shape as `agents`. `retries` is an integer ' +
       `0..${MAX_PRIMITIVE_RETRIES} (declared and any run override). The codes:\n\n` +
-      "- `DECISION_UNDECLARED`/`IMAGE_UNDECLARED`/`AUDIO_UNDECLARED` — a `decide()`/`generateImage()`/" +
-      "`generateAudio()` call uses a label with no `decisions`/`images`/`audio` entry → fix: add " +
-      '`meta.params.decisions.<label>`/`meta.params.images.<label>`/`meta.params.audio.<label>`.\n' +
-      "- `DECISION_DECLARED_NOT_IN_SCRIPT`/`IMAGE_DECLARED_NOT_IN_SCRIPT`/`AUDIO_DECLARED_NOT_IN_SCRIPT` — a declared label is never " +
+      "- `DECISION_UNDECLARED`/`IMAGE_UNDECLARED`/`AUDIO_UNDECLARED`/`EMBEDDING_UNDECLARED` — a `decide()`/`generateImage()`/" +
+      "`generateAudio()`/`embed()` call uses a label with no `decisions`/`images`/`audio`/`embeddings` entry → fix: add " +
+      '`meta.params.<block>.<label>`.\n' +
+      "- `DECISION_DECLARED_NOT_IN_SCRIPT`/`IMAGE_DECLARED_NOT_IN_SCRIPT`/`AUDIO_DECLARED_NOT_IN_SCRIPT`/`EMBEDDING_DECLARED_NOT_IN_SCRIPT` — a declared label is never " +
       'called → fix: call it, or delete the declaration.\n' +
-      "- `PRIMITIVE_PROVIDER_UNSUPPORTED` — `model.default` does not start `openrouter/` (decide()/" +
-      'generateImage()/generateAudio() only ever dispatch through the openrouter gateway, under either ' +
+      "- `PRIMITIVE_PROVIDER_UNSUPPORTED` — `model.default` does not start `openrouter/` (these " +
+      'primitives only ever dispatch through the openrouter gateway, under either ' +
       '`gateway:"sdk"` or `gateway:"pi"`) → fix: use an `openrouter/<model-id>` ref.\n' +
       "- `PRIMITIVE_INPUT_INVALID` — AT DISPATCH: the call's own options object carries an " +
       "unrecognized key (`decide()` accepts only `state`/`questions`; `generateImage()` only " +
-      "`prompt`/`inputImages`/`outDir`; `generateAudio()` only `prompt`/`outDir` — a literal `model`/`timeoutMs`/`retries` there is this " +
+      "`prompt`/`inputImages`/`outDir`; `generateAudio()` only `prompt`/`outDir`; `embed()` only `input` — a literal `model`/`timeoutMs`/`retries` there is this " +
       "error, not a registration-time one) or a malformed `state`/`questions`/`prompt`/" +
-      "`inputImages`/`outDir` shape → fix: move `model`/`timeoutMs`/`retries` to the label's " +
+      "`inputImages`/`outDir`/`input` shape → fix: move `model`/`timeoutMs`/`retries` to the label's " +
       'declaration; fix the argument shape.\n' +
       "- `IMAGE_PATH_REFUSED` — an `inputImages` entry or a `generateImage()`/`generateAudio()` `outDir` resolves outside the run/asset " +
       'workspace, or is not a plain regular file of an accepted type/size → fix: use a workspace-' +
@@ -977,7 +986,7 @@ function decideImageSectionBody(): string {
       "catalogued the wrong way for the primitive (`decide()` needs `modelType:'decision'`; " +
       "`generateImage()` needs a model whose output modalities include `'image'`, e.g. a " +
       "`modelType:'chat'` image-and-text model, not only a dedicated `'image-gen'` one; " +
-      "`generateAudio()` needs output modalities including `'audio'`; `agent()` refuses a model " +
+      "`generateAudio()` needs output modalities including `'audio'`; `embed()` needs `'embeddings'`; `agent()` refuses a model " +
       "whose output modalities include `'audio'` or `'video'` — use `generateAudio()` for an " +
       'audio-output model) → fix: pick a model models_list reports with the right modelType/output ' +
       'modalities, or move the label to the primitive that matches its output.\n' +
@@ -987,10 +996,10 @@ function decideImageSectionBody(): string {
       'warning already has → fix: none required; double-check the id against models_list if unsure.\n' +
       '- `PRICE_UNKNOWN` — a USD budget is armed and the declared `decide()`/`generateImage()` model ' +
       'has no catalogued price → fix: arm a token budget instead, or pick a priced model. ' +
-      "`generateAudio()` is never refused this way: audio models bill per clip, so each call is " +
+      "`generateAudio()`/`embed()` are never refused this way: each call is " +
       "charged the provider's own reported cost; a call whose cost the provider did not report " +
       'counts in `unpricedCalls` (and `budgetEnforceable.usd` turns false), never as $0. A USD budget ' +
-      'still stops new generateAudio() calls once the run has reached it.\n' +
+      'still stops new calls of either once the run has reached it.\n' +
       '- `OPENROUTER_AUTH_MISSING` — no OpenRouter key is configured on this engine (checked before ' +
       'anything is spent) → fix: have the operator set `RWE_SECRET_OPENROUTER_API_KEY` (or ' +
       '`OPENROUTER_API_KEY`).\n' +
