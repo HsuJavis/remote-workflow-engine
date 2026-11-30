@@ -2,6 +2,7 @@
 // source of `tools/list`, of each tool's `Errors:` line, and of the authorization row `authz.ts`
 // checks once, before the dispatch switch. Pure data + one projection; imports only the `ErrorCode`
 // TYPE from errors.ts (DES-137) so every row's `errors[]` is tsc-checked against the closed catalog.
+import { PRIMITIVES } from './primitives/registry.js';
 import { ERROR_CATALOG, type ErrorCode } from './errors.js';
 import { RUN_STATUSES } from './types.js';
 // v25 (#55): the ONE other value import this file takes, and for the same reason as the type one
@@ -332,7 +333,7 @@ export const TOOL_SPECS = [
       // v40 (DES-271/276, ARCH-188/189/194, TASK-273): the SAME declared<=>used contract shape as
       // agents, for the two primitives — stated here since this is the one description a cold
       // client reads before ever writing a script.
-      "`decide()`/`generateImage()`/`generateAudio()` calls need the SAME shape of block, under `meta.params.decisions.<label>`/`meta.params.images.<label>`/`meta.params.audio.<label>` (`model`/`timeoutMs`/`retries`, all REQUIRED with a `.default`, no `effort`); `model.default` MUST start `openrouter/` — refused `PRIMITIVE_PROVIDER_UNSUPPORTED` otherwise. A model whose output modalities include audio must be declared for `generateAudio()`, not `agent()` (agent() returns text only — refused `MODEL_TYPE_MISMATCH`). See workflow_authoring_guide for the full decide()/generateImage()/generateAudio() contract (declared<=>used codes, catalog modelType check, error grammar). " +
+      `${PRIMITIVES.map((p) => '`' + p.name + '()`').join('/')} calls need the SAME shape of block, under ${PRIMITIVES.map((p) => '`meta.params.' + p.block + '.<label>`').join('/')} (` + "`model`/`timeoutMs`/`retries`, all REQUIRED with a `.default`, no `effort`); `model.default` MUST start `openrouter/` — refused `PRIMITIVE_PROVIDER_UNSUPPORTED` otherwise. A model whose output modalities include audio must be declared for `generateAudio()`, not `agent()` (agent() returns text only — refused `MODEL_TYPE_MISMATCH`). See workflow_authoring_guide for the full decide()/generateImage()/generateAudio() contract (declared<=>used codes, catalog modelType check, error grammar). " +
       // Issue #78(b): advertised here because a cold client reads only tools/list.
       "The reply may carry result.warnings — non-fatal notes, the version is registered anyway: BASH_SUBSUMES_FILE_TOOLS when an agent() call's allowedTools names Bash beside Read/Grep/Glob/Write/Edit (allowedTools restricts names, and Bash can do what those do); BASH_READONLY_UNENFORCEABLE when an agent() declares bash:'readonly' on an engine with no working Bash sandbox (every dispatch of it will fail closed there); MODEL_CATALOG_UNVERIFIED when a declared model ref could not be checked against a live catalog listing (openrouter/ollama) or is an anthropic id not yet in this deployment's static price table; MCP_NOT_PROVISIONED/SKILL_NOT_PROVISIONED when a label's declared `mcp`/`skills` name has no workspace_push-provisioned asset yet (workflow-scoped or global) — the version registers anyway, but run_start (and every firing, and a nested workflow() call) REFUSES with the same code until it is provisioned.",
     inputSchema: schema({
@@ -688,13 +689,12 @@ export const TOOL_SPECS = [
             // v40 Gate 6 delta (R-13, DES-277, TASK-274): decide()/generateImage() labels take the
             // SAME shape of override block, under their own top-level keys — reusing the EXISTING
             // undeclared-label code (UNKNOWN_AGENT_LABEL), never a new one, per the ruling.
-            "decide()/generateImage()/generateAudio() labels take the same shape of override under their own keys: " +
-            "{decisions: {'<label>': {model?, timeoutMs?, retries?}}, images: {'<label>': {model?, " +
-            "timeoutMs?, retries?}}, audio: {'<label>': {model?, timeoutMs?, retries?}}} — no `effort`/`appendPrompt` (none of the three takes " +
+            `${PRIMITIVES.map((p) => p.name + '()').join('/')} labels take the same shape of override under their own keys: ` +
+            `{${PRIMITIVES.map((p) => p.block + ": {'<label>': {model?, timeoutMs?, retries?}}").join(', ')}} — no \`effort\`/\`appendPrompt\` (none of them takes ` +
             'either). `model`, when given, MUST start `openrouter/` — anything else is refused ' +
             `PRIMITIVE_PROVIDER_UNSUPPORTED. \`retries\` must be an integer 0..${MAX_PRIMITIVE_RETRIES}; \`timeoutMs\` an integer up to the engine ceiling — either out of range is ` +
-            'refused PARAM_OUT_OF_RANGE. A label not declared in the script\'s own `decisions`/' +
-            '`images`/`audio` block is refused `UNKNOWN_AGENT_LABEL` — the same code an undeclared agent ' +
+            `refused PARAM_OUT_OF_RANGE. A label not declared in the script's own ${PRIMITIVES.map((p) => '\`' + p.block + '\`').join('/')} ` +
+            'block is refused `UNKNOWN_AGENT_LABEL` — the same code an undeclared agent ' +
             'label gets.',
         },
         // v26 (DES-170, TASK-175, issue #64): item schemas — a bare `{type:'array'}` told a caller

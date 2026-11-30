@@ -1,6 +1,7 @@
 // v9 — workflow discovery helpers (REQ-061 purpose + REQ-062 static DAG skeleton). Pure functions:
 // no I/O, never execute the workflow, never throw on odd input. Used by the catalog (store purpose at
 // register), the workflow_get MCP tool, and the dashboard's workflow-card drill-in.
+import { scriptBindings } from './script-bindings.js';
 import { PRIMITIVES, type PrimitiveName, type PrimitiveBlock, type PrimitiveLabels } from './primitives/registry.js';
 import { runInNewContext } from 'node:vm';
 import { parse } from 'acorn';
@@ -1048,7 +1049,11 @@ export function scanPrimitiveCalls(script: string): PrimitiveLabels & { violatio
   const lineAt = (idx: number): number => script.slice(0, idx).split('\n').length;
   const violations: AgentCallViolation[] = [];
   const labels = empty();
-  for (const p of PRIMITIVES) labels[p.name] = scanOnePrimitive(script, PRIMITIVE_CALL_RE[p.name], p.name, inNonCode, lineAt, violations);
+  const bound = scriptBindings(script);
+  for (const p of PRIMITIVES) {
+    if (p.shadowable && bound.has(p.name)) continue; // the script's own helper, not the primitive
+    labels[p.name] = scanOnePrimitive(script, PRIMITIVE_CALL_RE[p.name], p.name, inNonCode, lineAt, violations);
+  }
   return { ...labels, violations };
 }
 
